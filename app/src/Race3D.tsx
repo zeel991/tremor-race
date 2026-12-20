@@ -300,10 +300,10 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
     treeline.wrapS = THREE.RepeatWrapping;
     for (const [z, hgt, op] of [[outerZ + 170, 22, 1], [outerZ + 280, 36, 0.9], [-170, 26, 1]] as const) {
       const t = treeline.clone();
-      t.repeat.set((rx1 - rx0 + 600) / 160, 1);
+      t.repeat.set((rx1 - rx0 + 1600) / 160, 1);
       t.offset.x = Math.random();
       t.needsUpdate = true;
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(rx1 - rx0 + 600, hgt), new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity: op, alphaTest: 0.4, side: THREE.DoubleSide, color: z < 0 ? 0x9aa69c : 0xffffff }));
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(rx1 - rx0 + 1600, hgt), new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity: op, alphaTest: 0.4, side: THREE.DoubleSide, color: z < 0 ? 0x9aa69c : 0xffffff }));
       m.position.set((rx0 + rx1) / 2, hgt / 2 - 0.5, z);
       scene.add(m);
     }
@@ -361,7 +361,7 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
     scene.add(stars);
 
     // ── winning post, judge's box, finish line ──
-    const line = new THREE.Mesh(new THREE.PlaneGeometry(0.2, outerZ + 0.8), new THREE.MeshBasicMaterial({ color: 0xf6f7f2 }));
+    const line = new THREE.Mesh(new THREE.PlaneGeometry(0.2, outerZ + 0.8), new THREE.MeshStandardMaterial({ color: 0xe8eae4, roughness: 0.9 }));
     line.rotation.x = -Math.PI / 2;
     line.position.set(XF, 0.02, outerZ / 2);
     scene.add(line);
@@ -369,7 +369,7 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
     const disc = new THREE.Mesh(new THREE.CircleGeometry(0.5, 32), new THREE.MeshStandardMaterial({ color: 0xd8262c, emissive: 0x5a0a0c, side: THREE.DoubleSide }));
     disc.position.set(XF, 3.9, outerZ + 0.55);
     scene.add(disc);
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.6, 32), new THREE.MeshBasicMaterial({ color: 0xf4f5f0, side: THREE.DoubleSide }));
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.6, 32), new THREE.MeshStandardMaterial({ color: 0xe8eae4, roughness: 0.6, side: THREE.DoubleSide }));
     ring.position.copy(disc.position);
     scene.add(ring);
     add(new THREE.CylinderGeometry(0.08, 0.08, 2.6, 8), 0xf4f5f0, XF + 3, 1.3, -1.4);
@@ -394,7 +394,7 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
     // ── starting stalls ──
     const gateMat = new THREE.MeshStandardMaterial({ color: 0x1f6a3d, roughness: 0.5 });
     const padMat = new THREE.MeshStandardMaterial({ color: 0x174d2d, roughness: 0.8 });
-    const doorMat = new THREE.MeshStandardMaterial({ color: 0xdfe4dc, roughness: 0.4 });
+    const doorMat = new THREE.MeshStandardMaterial({ color: 0xc9cfc8, roughness: 0.35, metalness: 0.7 });
     const stalls = new THREE.Group();
     const gz0 = laneZ(0) - LANE / 2, gz1 = laneZ(n - 1) + LANE / 2;
     for (let k = 0; k <= n; k++) {
@@ -426,10 +426,18 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
       for (const side of [-1, 1]) {
         const hinge = new THREE.Group();
         hinge.position.set(1.9, 0, laneZ(i) + (side * LANE) / 2);
-        const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.7, LANE / 2 - 0.08), doorMat);
-        leaf.position.set(0, 1.25, (-side * (LANE / 2 - 0.08)) / 2);
-        leaf.castShadow = true;
-        hinge.add(leaf);
+        // a barred steel gate leaf: frame, cross rail and vertical bars, padded at the top
+        const w = LANE / 2 - 0.08, zc = (-side * w) / 2;
+        const bar = (sx: number, sy: number, sz: number, x: number, y: number, z: number, m: THREE.Material = doorMat) => {
+          const b = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), m);
+          b.position.set(x, y, z); b.castShadow = true; hinge.add(b);
+        };
+        bar(0.06, 0.06, w, 0, 0.45, zc);
+        bar(0.06, 0.05, w, 0, 1.3, zc);
+        bar(0.12, 0.16, w, 0, 2.12, zc, padMat);
+        bar(0.06, 1.75, 0.06, 0, 1.27, -side * (w - 0.03));
+        bar(0.06, 1.75, 0.06, 0, 1.27, -side * 0.03);
+        for (let k = 1; k < 5; k++) bar(0.025, 1.62, 0.025, 0, 1.27, -side * (w * k) / 5);
         stalls.add(hinge);
         doors.push({ mesh: hinge, dir: side });
       }
@@ -528,8 +536,8 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
           g.fillStyle = h.color; g.fillRect(0, 0, 64, 128);
           g.fillStyle = "rgba(255,255,255,0.92)"; g.fillRect(0, 44, 64, 14); g.fillRect(0, 78, 64, 14);
         });
-        const silk = new THREE.MeshPhysicalMaterial({ map: hoops, roughness: 0.38, sheen: 1, sheenRoughness: 0.35, sheenColor: new THREE.Color(0xffffff) });
-        const sleeve = new THREE.MeshPhysicalMaterial({ color: h.color, roughness: 0.38, sheen: 1, sheenRoughness: 0.35, sheenColor: new THREE.Color(0xffffff) });
+        const silk = new THREE.MeshPhysicalMaterial({ map: hoops, roughness: 0.62, sheen: 0.35, sheenRoughness: 0.6, sheenColor: new THREE.Color(0x9a9a9a) });
+        const sleeve = new THREE.MeshPhysicalMaterial({ color: h.color, roughness: 0.62, sheen: 0.35, sheenRoughness: 0.6, sheenColor: new THREE.Color(0x9a9a9a) });
         const white = new THREE.MeshStandardMaterial({ color: 0xe8e4da, roughness: 0.75 });
         const boot = new THREE.MeshPhysicalMaterial({ color: 0x0c0c0c, roughness: 0.28, clearcoat: 0.8 });
         const skin = new THREE.MeshStandardMaterial({ color: 0xc08e6c, roughness: 0.6 });
@@ -832,9 +840,9 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
       } else if (running) set("closing", "Final 100m", fx + 7, 2.2, -6.2, fx - 1.5, 1.2, midZ, 40);
       else if (photo) set("photo", frozen ? "Photo finish camera" : "Slow motion replay", XF, 2.6, -18, XF, 1.3, midZ, 25);
       else if (after) {
-        const a = reduce ? -1.2 : -1.6 + after_u * 0.22;
+        const a = reduce ? -1.2 : -Math.PI / 2 + Math.sin(after_u * 0.22) * 0.85; // sweep on the inside, clear of the field
         const wz = runners.length ? laneZ(star) : midZ;
-        set("winner", "Winner", sx + Math.cos(a) * 6.5, 2.4, wz + Math.sin(a) * 6.5, sx, 1.2, wz, 34);
+        set("winner", "Winner", sx + Math.cos(a) * 8, 1.9, wz - 1 + Math.sin(a) * (wz + 7), sx, 3.3, wz, 36); // horse in the lower third, under the result card
       }
       // ease inside a shot, hard cut between shots, a little handheld sway on the tracking cameras
       if (shot === "photo" && shotEl.current) shotEl.current.textContent = frozen ? "Photo finish camera" : "Slow motion replay";
@@ -859,7 +867,7 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
         spot.position.set(sx, 12, laneZ(star) - 2);
         spot.target.position.set(sx, 0, laneZ(star));
       }
-      spot.intensity = lit * 380;
+      spot.intensity = lit * 90;
 
       const excite = reduce ? 0 : running ? Math.min(1, Math.max(0.1, (22 - left) / 16)) : photo || (after && after_u < 6) ? 1 : 0.1;
       crowd.offset.y = Math.abs(Math.sin(swayT * 11)) * 0.012 * excite;
@@ -941,7 +949,7 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
     };
   }, [narrow]);
 
-  const { race, ppm } = frame;
+  const { race, ppm, phase } = frame;
   const vals = LINEUP.map((_, i) => ppm[i] ?? 0);
   const order = vals.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0]).map((p) => p[1]);
   const rank: number[] = [];
@@ -959,7 +967,7 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
       </div>
       <div className="r3-gun" ref={gunEl} />
       <div className="r3-bug">
-        <span className="live">Live</span>
+        {phase === "finished" ? <span className="live result">Result</span> : phase === "cancelled" ? <span className="live result">Void</span> : <span className="live">Live</span>}
         <b>{TRACK.name}</b>
         <span className="num">Race {race.id}</span>
       </div>
