@@ -5,11 +5,17 @@
 // A director cuts between broadcast cameras (stalls, head-on, tracking, rail, helicopter),
 // switches to the photo-finish camera on the line, freezes the print in black and white while
 // Solana settles, then circles the winner as the field pulls up.
-// Horse model: three.js example "Horse.glb" (from ro.me, three.js repo, MIT).
+// Horse model: "Horse" by MAXDESIGN-3D (https://sketchfab.com/3d-models/horse-6d0f9c1ce82f41048a282b6c47a50684),
+// licensed CC BY 4.0 (http://creativecommons.org/licenses/by/4.0/). We loop the gallop at the start of its take.
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { Lensflare, LensflareElement } from "three/addons/objects/Lensflare.js";
+import { clone as cloneSkinned } from "three/addons/utils/SkeletonUtils.js";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { LINEUP, TRACK } from "../../client/derby";
 import { LOGO, LOGO_IMG } from "./ui";
 import { PHOTO_HOLD, type RaceFrame } from "./raceShared";
@@ -17,13 +23,15 @@ import { PHOTO_HOLD, type RaceFrame } from "./raceShared";
 const V = 16;              // field speed, m/s
 const RAMP = 2;            // seconds to reach full speed out of the stalls
 const LANE = 1.75;         // lane width, m
-const GAP = 9;             // metres from first to last at full spread
+const GAP = 12;            // metres from first to last at full spread
 const FURLONG = 201.17;
-const GAIT = 2.4;          // gallop clip speed at full pace
+const GAIT = 1.45;         // gallop clip speed at full pace (one stride is 0.67 s at 1x)
 const PULL_UP = 3.5;       // seconds to pull up after the line
-const SCALE = 0.0075;      // model units to metres (body about 2.4 m)
-const COATS: [number, number, number][] = [[1, 1, 1], [0.55, 0.45, 0.4], [1.3, 1.08, 0.92], [0.38, 0.33, 0.32], [1.7, 1.62, 1.6], [0.9, 0.62, 0.45]];
+const SCALE = 0.0105;      // model units to metres: a thoroughbred, about 1.6 m at the withers
+// multiplied over the chestnut coat texture: chestnut, bay, liver, brown-black, light chestnut, dark bay
+const COATS: [number, number, number][] = [[1, 1, 1], [0.62, 0.5, 0.45], [0.8, 0.62, 0.55], [0.3, 0.26, 0.25], [1.35, 1.2, 1.05], [0.48, 0.36, 0.32]];
 const TAU = Math.PI * 2;
+const BACK = 0.2;          // saddle height above the spine bone
 const REPLAY = 1.0;        // seconds of the run-in replayed in slow motion at the line
 const SLOMO = 0.45;
 const lengths = (m: number) => { const l = m / 2.4; return l < 0.15 ? "a nose" : l < 0.35 ? "a head" : l < 0.6 ? "a neck" : `${(Math.round(l * 4) / 4).toString().replace(".25", "¼").replace(".5", "½").replace(".75", "¾")} length${l >= 1.125 ? "s" : ""}`; };
@@ -105,6 +113,30 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
     scene.background = new THREE.Color(0x05070b);
     scene.fog = new THREE.Fog(0x070a0f, 60, 340);
     const camera = new THREE.PerspectiveCamera(40, 2, 0.1, 2500);
+    {
+      const env = new THREE.Scene();
+      env.background = new THREE.Color(0x020306);
+      const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.02, 0.05, 0.025) }));
+      ground.rotation.x = -Math.PI / 2; ground.position.y = -2;
+      env.add(ground);
+      for (let k = 0; k < 8; k++) {
+        const a = (k / 8) * TAU;
+        const lamp = new THREE.Mesh(new THREE.PlaneGeometry(8, 3), new THREE.MeshBasicMaterial({ color: new THREE.Color(9, 8.4, 7.4), side: THREE.DoubleSide }));
+        lamp.position.set(Math.cos(a) * 40, 24, Math.sin(a) * 40);
+        lamp.lookAt(0, 0, 0);
+        env.add(lamp);
+      }
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      scene.environment = pmrem.fromScene(env, 0.03).texture;
+      scene.environmentIntensity = 0.55;
+      pmrem.dispose();
+    }
+    // bloom on the lamps and highlights
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), narrow ? 0.45 : 0.6, 0.5, 0.82);
+    composer.addPass(bloom);
+    composer.addPass(new OutputPass());
 
     const XF = dist(f.current.race.raceSecs || 60);   // the winning post
     const outerZ = laneZ(n - 1) + LANE / 2 + 0.45;      // outside rail
@@ -125,34 +157,46 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
     const spot = new THREE.SpotLight(0xe6ff9c, 0, 30, 0.32, 0.6, 1.2);
     scene.add(spot, spot.target);
 
-    // ── turf, cross-mown in 12 m stripes ──
-    const turf = tex(256, 256, (g) => {
-      g.fillStyle = "#1a4224"; g.fillRect(0, 0, 256, 256);
-      g.fillStyle = "#22522f"; g.fillRect(0, 0, 128, 256);
-      for (let k = 0; k < 4000; k++) {
-        g.fillStyle = Math.random() < 0.5 ? `rgba(0,0,0,${Math.random() * 0.14})` : `rgba(150,200,110,${Math.random() * 0.08})`;
-        g.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+    // ── turf: blade-level detail every 3 m, cross-mown 12 m stripes worked out from world position ──
+    const turf = tex(512, 512, (g) => {
+      g.fillStyle = "#24502d"; g.fillRect(0, 0, 512, 512);
+      const greens = ["#1d4426", "#2a5a33", "#305f36", "#22482a", "#3a6b3c", "#1a3d22", "#41713f"];
+      for (let k = 0; k < 42000; k++) {
+        const x = Math.random() * 512, y = Math.random() * 512, l = 2 + Math.random() * 5;
+        g.strokeStyle = greens[Math.floor(Math.random() * greens.length)];
+        g.globalAlpha = 0.35 + Math.random() * 0.5;
+        g.lineWidth = 0.7 + Math.random() * 0.8;
+        g.beginPath(); g.moveTo(x, y); g.lineTo(x + (Math.random() - 0.5) * 2.5, y - l); g.stroke();
+      }
+      g.globalAlpha = 1;
+      for (let k = 0; k < 140; k++) {
+        g.fillStyle = `rgba(20,14,8,${0.05 + Math.random() * 0.1})`;
+        g.beginPath(); g.ellipse(Math.random() * 512, Math.random() * 512, 4 + Math.random() * 10, 2 + Math.random() * 5, Math.random() * 3, 0, TAU); g.fill();
       }
     });
     turf.wrapS = turf.wrapT = THREE.RepeatWrapping;
-    turf.repeat.set(4000 / 24, 1200 / 24);
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(4000, 1200), new THREE.MeshStandardMaterial({ map: turf, roughness: 0.95 }));
+    turf.repeat.set(4000 / 3, 1200 / 3);
+    const turfMat = new THREE.MeshStandardMaterial({ map: turf, bumpMap: turf, bumpScale: 2.2, roughness: 0.92 });
+    turfMat.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vWp;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvWp = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vWp;")
+        .replace("#include <map_fragment>", `#include <map_fragment>
+          float stripe = sign(sin(vWp.x * 0.2618));
+          float cross = sign(sin(vWp.z * 0.33));
+          float onTrack = step(-0.4, vWp.z) * step(vWp.z, ${(outerZ + 0.4).toFixed(2)});
+          diffuseColor.rgb *= 1.0 + 0.1 * stripe + 0.035 * cross * (1.0 - onTrack) + 0.06 * onTrack;`);
+    };
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(4000, 1200), turfMat);
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(XF - 400, 0, 0);
     ground.receiveShadow = true;
     scene.add(ground);
-    // the racing strip, a touch brighter where it has been watered
-    const strip = new THREE.Mesh(new THREE.PlaneGeometry(4000, outerZ + 0.6),
-      new THREE.MeshStandardMaterial({ map: turf, color: 0xb9d9a8, roughness: 0.85, transparent: true, opacity: 0.35 }));
-    strip.rotation.x = -Math.PI / 2;
-    strip.position.set(XF - 400, 0.005, outerZ / 2);
-    strip.receiveShadow = true;
-    scene.add(strip);
 
     // ── running rails ──
-    const railMat = new THREE.MeshStandardMaterial({ color: 0xf1f3ee, roughness: 0.35, emissive: 0x2a2c2a });
+    const railMat = new THREE.MeshPhysicalMaterial({ color: 0xf1f3ee, roughness: 0.45, clearcoat: 0.25, emissive: 0x111311 });
     const rx0 = -90, rx1 = XF + 400, step = 2.5, count = Math.ceil((rx1 - rx0) / step);
-    const posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.07, 1, 0.07), railMat, count * 2);
+    const posts = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.035, 0.04, 1, 8), railMat, count * 2);
     const m4 = new THREE.Matrix4();
     for (let k = 0; k < count; k++) {
       posts.setMatrixAt(k, m4.makeTranslation(rx0 + k * step, 0.5, 0));
@@ -160,25 +204,32 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
     }
     scene.add(posts);
     for (const z of [0, outerZ]) {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(rx1 - rx0, 0.1, 0.14), railMat);
-      rail.position.set((rx0 + rx1) / 2, 1.02, z);
+      const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, rx1 - rx0, 12), railMat);
+      rail.rotation.z = Math.PI / 2;
+      rail.position.set((rx0 + rx1) / 2, 1.04, z);
       rail.castShadow = true;
       scene.add(rail);
     }
 
     // ── grandstand along the run-in ──
-    const crowd = tex(512, 256, (g) => {
-      g.fillStyle = "#0b0e12"; g.fillRect(0, 0, 512, 256);
-      const pal = ["#e9ece6", "#c8f04b", "#ff6f61", "#7aa2ff", "#f5c451", "#b8b2a7", "#d96bd0", "#5fd1c1", "#2c3440"];
-      for (let row = 0; row < 32; row++) {
-        for (let x = (row % 2) * 4; x < 512; x += 8) {
-          if (Math.random() < 0.16) continue;
-          const y = row * 8 + 3;
-          g.globalAlpha = 0.28 + Math.random() * 0.42;
-          g.fillStyle = pal[Math.floor(Math.random() * pal.length)];
-          g.fillRect(x + Math.random() * 2, y, 5, 5);
-          g.fillStyle = "#d9b99a";
-          g.fillRect(x + 1.5 + Math.random(), y - 2.5, 2.5, 2.5);
+    const crowd = tex(1024, 512, (g) => {
+      g.fillStyle = "#07090c"; g.fillRect(0, 0, 1024, 512);
+      const shirts = ["#d9dcd6", "#2b3442", "#5b6b84", "#8a2f2f", "#c8f04b", "#e0b04a", "#3d5a40", "#a7a29a", "#1c1f24", "#6d4a7a", "#b6542e", "#f2efe6"];
+      const skins = ["#e2b896", "#c08e6c", "#8d5c3e", "#f0cfb3", "#6b432c"];
+      for (let row = 0; row < 40; row++) {
+        const y = row * 12.8 + 4;
+        // each terrace step catches a little light
+        g.fillStyle = "rgba(255,255,255,0.035)"; g.fillRect(0, y + 8.5, 1024, 1.5);
+        for (let x = (row % 2) * 3.5; x < 1024; x += 7) {
+          if (Math.random() < 0.12) continue;
+          const jx = x + Math.random() * 2, w = 4.2 + Math.random() * 1.2;
+          g.globalAlpha = 0.55 + Math.random() * 0.4;
+          g.fillStyle = shirts[Math.floor(Math.random() * shirts.length)];
+          g.beginPath(); g.ellipse(jx + w / 2, y + 5.6, w / 2, 3.2, 0, Math.PI, 0); g.fill();
+          g.fillRect(jx, y + 5.5, w, 3);
+          g.fillStyle = skins[Math.floor(Math.random() * skins.length)];
+          g.beginPath(); g.arc(jx + w / 2, y + 1.6, 1.7, 0, TAU); g.fill();
+          if (Math.random() < 0.08) { g.fillStyle = "#f4f5f0"; g.fillRect(jx + w - 1, y - 3, 1, 4); }
         }
       }
       g.globalAlpha = 1;
@@ -187,7 +238,7 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
     const standLen = standTo - standFrom;
     const sz = outerZ + 9.4;
     const tierMat = new THREE.MeshStandardMaterial({ map: crowd, emissive: 0xffffff, emissiveMap: crowd, emissiveIntensity: 0.2, roughness: 1, side: THREE.DoubleSide });
-    scene.add(quad([standFrom, 1.4, sz], [standTo, 1.4, sz], [standFrom, 15, sz + 18.6], [standTo, 15, sz + 18.6], tierMat, standLen / 30));
+    scene.add(quad([standFrom, 1.4, sz], [standTo, 1.4, sz], [standFrom, 15, sz + 18.6], [standTo, 15, sz + 18.6], tierMat, standLen / 24));
     const apron = new THREE.Mesh(new THREE.PlaneGeometry(standLen, 9), new THREE.MeshStandardMaterial({ color: 0x2a2e31, roughness: 0.9 }));
     apron.rotation.x = -Math.PI / 2;
     apron.position.set((standFrom + standTo) / 2, 0.02, outerZ + 4.8);
@@ -233,17 +284,43 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
     add(new THREE.BoxGeometry(21, 8.5, 0.6), 0x111418, standTo + 30, 13, sz + 6.4);
     add(new THREE.BoxGeometry(0.8, 9, 0.8), 0x1b1f24, standTo + 30, 4.5, sz + 6.6);
 
-    // hedge and trees along the back straight
-    const trees = new THREE.InstancedMesh(new THREE.ConeGeometry(2.6, 9, 7), new THREE.MeshStandardMaterial({ color: 0x0d2414, roughness: 1, flatShading: true }), 420);
-    let tcount = 0;
-    for (let x = rx0; x < rx1 && tcount < 420; x += 7) {
-      if (x > standFrom - 6 && x < standTo + 45) continue;
-      const s = 0.55 + Math.random() * 0.5;
-      m4.compose(new THREE.Vector3(x + Math.random() * 3, 4.5 * s, outerZ + 34 + Math.random() * 16), new THREE.Quaternion(), new THREE.Vector3(s, s, s));
-      trees.setMatrixAt(tcount++, m4);
+    // a dark treeline behind the back straight, and a sky with town glow on the horizon
+    const treeline = tex(2048, 256, (g) => {
+      g.clearRect(0, 0, 2048, 256);
+      g.fillStyle = "#08130b";
+      g.beginPath(); g.moveTo(0, 256);
+      let y = 150;
+      for (let x = 0; x <= 2048; x += 6) {
+        y = Math.max(40, Math.min(200, y + (Math.random() - 0.5) * 26));
+        const crown = y - Math.abs(Math.sin(x * 0.021)) * 40 - Math.random() * 18;
+        g.lineTo(x, crown);
+      }
+      g.lineTo(2048, 256); g.closePath(); g.fill();
+    });
+    treeline.wrapS = THREE.RepeatWrapping;
+    for (const [z, hgt, op] of [[outerZ + 170, 22, 1], [outerZ + 280, 36, 0.9], [-170, 26, 1]] as const) {
+      const t = treeline.clone();
+      t.repeat.set((rx1 - rx0 + 600) / 160, 1);
+      t.offset.x = Math.random();
+      t.needsUpdate = true;
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(rx1 - rx0 + 600, hgt), new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity: op, alphaTest: 0.4, side: THREE.DoubleSide, color: z < 0 ? 0x9aa69c : 0xffffff }));
+      m.position.set((rx0 + rx1) / 2, hgt / 2 - 0.5, z);
+      scene.add(m);
     }
-    trees.count = tcount;
-    scene.add(trees);
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(1900, 32, 16), new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false, fog: false,
+      uniforms: {},
+      vertexShader: "varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+      fragmentShader: `varying vec3 vP; void main(){
+        float h = clamp(vP.y, 0.0, 1.0);
+        vec3 top = vec3(0.012, 0.018, 0.035);
+        vec3 hor = vec3(0.09, 0.075, 0.07);
+        vec3 c = mix(hor, top, pow(h, 0.45));
+        c += vec3(0.06, 0.035, 0.02) * exp(-h * 18.0);
+        gl_FragColor = vec4(c, 1.0);
+      }`,
+    }));
+    scene.add(sky);
 
     // floodlight towers
     const glow = tex(128, 128, (g) => {
@@ -295,8 +372,8 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.6, 32), new THREE.MeshBasicMaterial({ color: 0xf4f5f0, side: THREE.DoubleSide }));
     ring.position.copy(disc.position);
     scene.add(ring);
-    add(new THREE.CylinderGeometry(0.08, 0.08, 2.6, 8), 0xf4f5f0, XF, 1.3, -0.9);
-    add(new THREE.BoxGeometry(1, 1.4, 1), 0xf4f5f0, XF, 3.2, -0.9);
+    add(new THREE.CylinderGeometry(0.08, 0.08, 2.6, 8), 0xf4f5f0, XF + 3, 1.3, -1.4);
+    add(new THREE.BoxGeometry(1, 1.4, 1), 0xf4f5f0, XF + 3, 3.2, -1.4);
 
     // furlong poles
     for (let k = 1; k <= 5; k++) {
@@ -322,35 +399,35 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
     const gz0 = laneZ(0) - LANE / 2, gz1 = laneZ(n - 1) + LANE / 2;
     for (let k = 0; k <= n; k++) {
       const z = gz0 + k * LANE;
-      const panel = new THREE.Mesh(new THREE.BoxGeometry(2.7, 1.5, 0.1), padMat);
-      panel.position.set(0, 0.95, z); panel.castShadow = true;
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(3.7, 2.0, 0.1), padMat);
+      panel.position.set(0, 1.25, z); panel.castShadow = true;
       stalls.add(panel);
-      for (const x of [-1.35, 1.35]) {
-        const p = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.5, 0.12), gateMat);
-        p.position.set(x, 1.25, z);
+      for (const x of [-1.85, 1.85]) {
+        const p = new THREE.Mesh(new THREE.BoxGeometry(0.12, 3.2, 0.12), gateMat);
+        p.position.set(x, 1.6, z);
         stalls.add(p);
       }
     }
-    for (const x of [-1.35, 1.35]) {
+    for (const x of [-1.85, 1.85]) {
       const beam = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.3, gz1 - gz0 + 0.3), gateMat);
-      beam.position.set(x, 2.45, (gz0 + gz1) / 2);
+      beam.position.set(x, 3.15, (gz0 + gz1) / 2);
       stalls.add(beam);
     }
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.08, gz1 - gz0 + 0.4), gateMat);
-    roof.position.set(0, 2.62, (gz0 + gz1) / 2);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.08, gz1 - gz0 + 0.4), gateMat);
+    roof.position.set(0, 3.32, (gz0 + gz1) / 2);
     roof.castShadow = true;
     stalls.add(roof);
     const doors: { mesh: THREE.Object3D; dir: number }[] = [];
     for (let i = 0; i < n; i++) {
       const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.36), new THREE.MeshBasicMaterial({ map: label(String(i + 1), 64, 48, "#0d0f10", "#ffffff", "800 34px sans-serif"), side: THREE.DoubleSide }));
-      plate.position.set(1.44, 2.45, laneZ(i));
+      plate.position.set(1.94, 3.15, laneZ(i));
       plate.rotation.y = Math.PI / 2;
       stalls.add(plate);
       for (const side of [-1, 1]) {
         const hinge = new THREE.Group();
-        hinge.position.set(1.4, 0, laneZ(i) + (side * LANE) / 2);
-        const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.3, LANE / 2 - 0.08), doorMat);
-        leaf.position.set(0, 0.95, (-side * (LANE / 2 - 0.08)) / 2);
+        hinge.position.set(1.9, 0, laneZ(i) + (side * LANE) / 2);
+        const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.7, LANE / 2 - 0.08), doorMat);
+        leaf.position.set(0, 1.25, (-side * (LANE / 2 - 0.08)) / 2);
         leaf.castShadow = true;
         hinge.add(leaf);
         stalls.add(hinge);
@@ -379,7 +456,7 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
     const dustGeo = new THREE.BufferGeometry();
     dustGeo.setAttribute("position", new THREE.BufferAttribute(dustPos, 3));
     dustGeo.setAttribute("color", new THREE.BufferAttribute(dustCol, 3));
-    const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({ map: glow, size: 0.7, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({ map: glow, size: 1.4, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
     dust.frustumCulled = false;
     scene.add(dust);
 
@@ -393,107 +470,191 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
     });
 
     // ── the runners ──
-    type Runner = { root: THREE.Group; mixer: THREE.AnimationMixer; action: THREE.AnimationAction; jockey: THREE.Group; arms: THREE.Mesh[]; whip: THREE.Group; off: number };
+    type Runner = {
+      root: THREE.Group; mixer: THREE.AnimationMixer; action: THREE.AnimationAction; stand: THREE.AnimationAction;
+      anchor: THREE.Group; bones: Record<"sp1" | "sp3" | "mouth" | "eyeL" | "eyeR", THREE.Object3D>;
+      jockey: THREE.Group; pose: (drive: number, ph: number, pace: number) => void; whip: THREE.Group; gloves: THREE.Mesh[];
+      reins: THREE.LineSegments; blinkers: THREE.Mesh[]; off: number;
+    };
     const runners: Runner[] = [];
     let clipDur = 1;
     const loader = new GLTFLoader();
     let disposed = false;
-    loader.load("/models/horse.glb", (gltf) => {
+    loader.load("/models/horse-real.glb", (gltf) => {
       if (disposed) return;
-      let base: THREE.Mesh | null = null;
-      gltf.scene.traverse((o) => { if (!base && (o as THREE.Mesh).isMesh) base = o as THREE.Mesh; });
-      const clip = gltf.animations[0];
-      if (!base || !clip) { fail.current(); return; }
-      const src: THREE.Mesh = base;
-      clipDur = clip.duration;
+      const take = gltf.animations[0];
+      if (!take) { fail.current(); return; }
+      // the take: three gallop strides, then walking, turning and standing
+      const gallop = THREE.AnimationUtils.subclip(take, "gallop", 0, 60, 30);
+      const standing = THREE.AnimationUtils.subclip(take, "stand", 465, 540, 30);
+      clipDur = gallop.duration;
       LINEUP.forEach((h, i) => {
         const root = new THREE.Group();
         root.rotation.y = Math.PI / 2;
         root.position.set(0, 0, laneZ(i));
         const [r, g, b] = COATS[i % COATS.length];
-        const mesh = new THREE.Mesh(src.geometry, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.7, metalness: 0.05, color: new THREE.Color(r, g, b) }));
-        mesh.name = src.name;
+        const mesh = cloneSkinned(gltf.scene);
         mesh.scale.setScalar(SCALE);
-        mesh.castShadow = true;
+        mesh.traverse((o) => {
+          const m = o as THREE.SkinnedMesh;
+          if (!m.isMesh) return;
+          m.castShadow = true;
+          m.frustumCulled = false;
+          const mat = (m.material as THREE.MeshStandardMaterial).clone();
+          if (mat.name === "Horse_Body") {
+            mat.color.setRGB(r, g, b);
+            mat.roughness = 0.42; mat.metalness = 0.0;
+            mat.envMapIntensity = 0.9;
+          } else {
+            mat.color.setRGB(Math.min(1, r * 0.7), Math.min(1, g * 0.7), Math.min(1, b * 0.7));
+            mat.roughness = 0.6;
+          }
+          m.material = mat;
+        });
         root.add(mesh);
         const mixer = new THREE.AnimationMixer(mesh);
-        const action = mixer.clipAction(clip);
-        action.play();
-        mixer.setTime((i * 0.37) % clip.duration);
+        const action = mixer.clipAction(gallop);
+        const stand = mixer.clipAction(standing);
+        action.play(); stand.play();
+        action.time = (i * 0.29) % gallop.duration;
+        stand.time = (i * 0.41) % standing.duration;
 
-        // jockey in the token's silks, its logo on the cap
-        const silk = new THREE.MeshStandardMaterial({ color: h.color, roughness: 0.45 });
-        const white = new THREE.MeshStandardMaterial({ color: 0xe9e5da, roughness: 0.8 });
-        const boot = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.5 });
+        mesh.position.z = -0.55; // centre the body over the root
+        const bone = (name: string) => { let f: THREE.Object3D | undefined; mesh.traverse((o) => { if (!f && (o as THREE.Bone).isBone && o.name.startsWith(name)) f = o; }); return f!; };
+        const bones = { sp1: bone("Spine1_"), sp3: bone("Spine3_"), mouth: bone("Mouth_"), eyeL: bone("Left_Eye_"), eyeR: bone("Right_Eye_") };
+
+        // materials: racing silks in the token's colour with white hoops, glossy helmet and boots
+        const hoops = tex(64, 128, (g) => {
+          g.fillStyle = h.color; g.fillRect(0, 0, 64, 128);
+          g.fillStyle = "rgba(255,255,255,0.92)"; g.fillRect(0, 44, 64, 14); g.fillRect(0, 78, 64, 14);
+        });
+        const silk = new THREE.MeshPhysicalMaterial({ map: hoops, roughness: 0.38, sheen: 1, sheenRoughness: 0.35, sheenColor: new THREE.Color(0xffffff) });
+        const sleeve = new THREE.MeshPhysicalMaterial({ color: h.color, roughness: 0.38, sheen: 1, sheenRoughness: 0.35, sheenColor: new THREE.Color(0xffffff) });
+        const white = new THREE.MeshStandardMaterial({ color: 0xe8e4da, roughness: 0.75 });
+        const boot = new THREE.MeshPhysicalMaterial({ color: 0x0c0c0c, roughness: 0.28, clearcoat: 0.8 });
+        const skin = new THREE.MeshStandardMaterial({ color: 0xc08e6c, roughness: 0.6 });
+        const leather = new THREE.MeshStandardMaterial({ color: 0x24160d, roughness: 0.45 });
         const capTex = tex(256, 128, (g) => {
           g.fillStyle = h.color; g.fillRect(0, 0, 256, 128);
-          drawLogo(g, h.symbol, 128, 64, 40); drawLogo(g, h.symbol, 0, 64, 40); drawLogo(g, h.symbol, 256, 64, 40);
+          drawLogo(g, h.symbol, 128, 70, 34); drawLogo(g, h.symbol, 0, 70, 34); drawLogo(g, h.symbol, 256, 70, 34);
         });
         const im = LOGO_IMG[h.symbol];
         if (im && !im.complete) im.addEventListener("load", () => {
           const g = (capTex.image as HTMLCanvasElement).getContext("2d")!;
-          drawLogo(g, h.symbol, 128, 64, 40); drawLogo(g, h.symbol, 0, 64, 40); drawLogo(g, h.symbol, 256, 64, 40);
+          drawLogo(g, h.symbol, 128, 70, 34); drawLogo(g, h.symbol, 0, 70, 34); drawLogo(g, h.symbol, 256, 70, 34);
           capTex.needsUpdate = true;
         }, { once: true });
-        const jockey = new THREE.Group();
-        const part = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, rx = 0) => {
-          const p = new THREE.Mesh(geo, mat);
-          p.position.set(x, y, z); p.rotation.x = rx; p.castShadow = true;
-          jockey.add(p);
-          return p;
-        };
-        part(new THREE.CapsuleGeometry(0.15, 0.32, 4, 10), silk, 0, 1.44, 0.0, 1.1);
-        part(new THREE.SphereGeometry(0.125, 20, 14), new THREE.MeshStandardMaterial({ map: capTex, roughness: 0.35 }), 0, 1.64, 0.24);
-        part(new THREE.BoxGeometry(0.16, 0.03, 0.1), boot, 0, 1.62, 0.37);
-        const arms: THREE.Mesh[] = [];
-        for (const s of [-1, 1]) {
-          part(new THREE.CapsuleGeometry(0.06, 0.24, 4, 8), white, s * 0.17, 1.27, 0.02, 1.35);
-          part(new THREE.CapsuleGeometry(0.05, 0.2, 4, 8), boot, s * 0.2, 1.12, 0.12, 0.3);
-          arms.push(part(new THREE.CapsuleGeometry(0.045, 0.26, 4, 8), silk, s * 0.13, 1.47, 0.3, 1.95));
-          part(new THREE.SphereGeometry(0.035, 8, 6), white, s * 0.12, 1.37, 0.43);
-        }
-        // the whip, carried down until the final furlong
-        const whip = new THREE.Group();
-        whip.position.set(0.15, 1.38, 0.42);
-        const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.012, 0.62, 5), boot);
-        stick.position.y = 0.3;
-        whip.add(stick);
-        whip.rotation.x = 2.6;
-        jockey.add(whip);
-        root.add(jockey);
-        // tack: saddle, girth, reins, and blinkers in the silks colour
-        const leather = new THREE.MeshStandardMaterial({ color: 0x2a1a10, roughness: 0.55 });
-        const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.07, 0.44), leather);
-        saddle.position.set(0, 1.075, -0.08); saddle.castShadow = true;
-        root.add(saddle);
-        const girth = new THREE.Mesh(new THREE.TorusGeometry(0.235, 0.018, 4, 18), leather);
-        girth.position.set(0, 0.86, -0.02); girth.rotation.y = Math.PI / 2; girth.scale.set(1, 1.15, 1);
-        root.add(girth);
-        const reins = new THREE.BufferGeometry().setFromPoints([
-          new THREE.Vector3(-0.12, 1.37, 0.43), new THREE.Vector3(-0.07, 1.2, 0.8), new THREE.Vector3(-0.06, 1.12, 0.97),
-          new THREE.Vector3(0.06, 1.12, 0.97), new THREE.Vector3(0.07, 1.2, 0.8), new THREE.Vector3(0.12, 1.37, 0.43),
-        ]);
-        root.add(new THREE.Line(reins, new THREE.LineBasicMaterial({ color: 0x3a2414 })));
-        for (const s of [-1, 1]) {
-          const cup = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 6, 0, Math.PI), silk);
-          cup.position.set(s * 0.085, 1.3, 0.84); cup.rotation.y = s * Math.PI / 2;
-          root.add(cup);
-        }
-        // saddle cloth with the number, both sides
-        const cloth = tex(128, 96, (g) => {
-          g.fillStyle = "#f4f5f0"; g.fillRect(0, 0, 128, 96);
-          g.fillStyle = h.color; g.fillRect(0, 0, 128, 18);
-          g.fillStyle = "#111"; g.font = "800 60px sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
-          g.fillText(String(i + 1), 64, 60);
+        const helmetMat = new THREE.MeshPhysicalMaterial({ map: capTex, roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.15 });
+
+        // the saddle sits on the spine and follows its pitch every frame
+        const anchor = new THREE.Group();
+        root.add(anchor);
+        const saddle = new THREE.Mesh(new THREE.CapsuleGeometry(0.2, 0.34, 4, 12), leather);
+        saddle.rotation.x = Math.PI / 2; saddle.scale.set(1.05, 1, 0.22); saddle.position.set(0, 0.0, -0.06);
+        saddle.castShadow = true;
+        anchor.add(saddle);
+        const girth = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.022, 6, 24, Math.PI), leather);
+        girth.position.set(0, -0.02, 0.12); girth.rotation.set(Math.PI, Math.PI / 2, 0); girth.scale.set(1, 1.25, 1);
+        anchor.add(girth);
+        const cloth = tex(160, 112, (g) => {
+          g.fillStyle = "#f4f5f0"; g.fillRect(0, 0, 160, 112);
+          g.fillStyle = h.color; g.fillRect(0, 0, 160, 16);
+          g.fillStyle = "#121212"; g.font = "800 66px sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+          g.fillText(String(i + 1), 80, 66);
         });
         for (const s of [-1, 1]) {
-          const c = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.33), new THREE.MeshStandardMaterial({ map: cloth, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -2 }));
-          c.position.set(s * 0.245, 1.0, -0.12);
-          c.rotation.y = (s * Math.PI) / 2;
-          root.add(c);
+          const c = new THREE.Mesh(new THREE.PlaneGeometry(0.58, 0.4), new THREE.MeshStandardMaterial({ map: cloth, roughness: 0.85, side: THREE.DoubleSide }));
+          c.position.set(s * 0.33, -0.2, -0.1);
+          c.rotation.set(0, (s * Math.PI) / 2, s * 0.08);
+          anchor.add(c);
         }
+
+        // the jockey: standing in short stirrups, crouched over the withers
+        const jockey = new THREE.Group();
+        anchor.add(jockey);
+        const Y = new THREE.Vector3(0, 1, 0);
+        type Limb = { m: THREE.Mesh; len: number };
+        const limb = (r: number, len: number, mat: THREE.Material): Limb => {
+          const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 4, 10), mat);
+          m.castShadow = true;
+          jockey.add(m);
+          return { m, len };
+        };
+        const place = (l: Limb, a: THREE.Vector3, b: THREE.Vector3) => {
+          const d = new THREE.Vector3().subVectors(b, a);
+          const n = d.length();
+          l.m.position.copy(a).addScaledVector(d, 0.5);
+          l.m.quaternion.setFromUnitVectors(Y, d.divideScalar(n || 1));
+          l.m.scale.set(1, n / (l.len || 1), 1);
+        };
+        const V3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+        const torso = limb(0.155, 0.36, silk);
+        torso.m.scale.x = 1.2;
+        const neckL = limb(0.055, 0.06, skin);
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.1, 20, 14), skin);
+        head.castShadow = true;
+        jockey.add(head);
+        const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.122, 24, 16, 0, TAU, 0, Math.PI * 0.56), helmetMat);
+        helmet.castShadow = true;
+        jockey.add(helmet);
+        const peak = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.012, 16, 1, false, -Math.PI / 2, Math.PI), sleeve);
+        jockey.add(peak);
+        const goggles = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.018, 6, 20, Math.PI * 0.8), boot);
+        jockey.add(goggles);
+        const thighs = [limb(0.075, 0.26, white), limb(0.075, 0.26, white)];
+        const shins = [limb(0.055, 0.3, boot), limb(0.055, 0.3, boot)];
+        const uppers = [limb(0.05, 0.2, sleeve), limb(0.05, 0.2, sleeve)];
+        const fores = [limb(0.045, 0.2, sleeve), limb(0.045, 0.2, sleeve)];
+        const gloves = [0, 1].map(() => { const m = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 8), white); jockey.add(m); return m; });
+        const whip = new THREE.Group();
+        const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.012, 0.66, 6), boot);
+        stick.position.y = 0.33;
+        whip.add(stick);
+        jockey.add(whip);
+        const pose = (drive: number, ph: number, pace: number) => {
+          const push = Math.sin(ph * 2) * (0.04 + 0.1 * drive) * pace;
+          const hipY = 0.3 + Math.sin(ph * 2 + 0.4) * 0.03 * pace;
+          const hip = V3(0, hipY, -0.08 + push * 0.3);
+          const neck = V3(0, 0.5 - 0.04 * drive, 0.44 + push * 0.4);
+          place(torso, hip, neck);
+          const hc = V3(0, 0.6 - 0.04 * drive, 0.6 + push * 0.4);
+          place(neckL, neck, hc);
+          head.position.copy(hc).add(V3(0, -0.02, 0.02));
+          helmet.position.copy(hc).add(V3(0, 0.0, -0.01));
+          helmet.rotation.x = -0.35;
+          peak.position.copy(hc).add(V3(0, 0.02, 0.1)); peak.rotation.x = -0.25;
+          goggles.position.copy(hc).add(V3(0, 0.0, 0.03)); goggles.rotation.set(-0.2, 0, Math.PI * 0.1);
+          [-1, 1].forEach((sd, k) => {
+            const hipP = V3(sd * 0.12, hipY - 0.02, -0.06 + push * 0.3);
+            const knee = V3(sd * 0.25, 0.16, 0.3);
+            const foot = V3(sd * 0.29, -0.2, 0.16);
+            place(thighs[k], hipP, knee);
+            place(shins[k], knee, foot);
+            const sh = V3(sd * 0.17, 0.47 - 0.04 * drive, 0.4 + push * 0.4);
+            const hand = V3(sd * 0.09, 0.2 + Math.max(0, push) * 0.4, 0.84 + push * 1.6);
+            const elbow = V3(sd * 0.23, 0.34, 0.58 + push * 0.8);
+            place(uppers[k], sh, elbow);
+            place(fores[k], elbow, hand);
+            gloves[k].position.copy(hand);
+            if (sd > 0) whip.position.copy(hand);
+          });
+        };
+        pose(0, 0, 0);
+        whip.rotation.x = 2.6;
+
+        // reins from the hands to the bit, and blinkers at the eyes, in the silks colour
+        const reinGeo = new THREE.BufferGeometry();
+        reinGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(8 * 3), 3));
+        const reins = new THREE.LineSegments(reinGeo, new THREE.LineBasicMaterial({ color: 0x2b1a0e }));
+        reins.frustumCulled = false;
+        scene.add(reins);
+        const blinkers = [0, 1].map(() => {
+          const c = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 8, 0, TAU, 0, Math.PI / 2), sleeve);
+          scene.add(c);
+          return c;
+        });
         scene.add(root);
-        runners.push({ root, mixer, action, jockey, arms, whip, off: 0 });
+        runners.push({ root, mixer, action, stand, anchor, bones, jockey, pose, whip, gloves, reins, blinkers, off: 0 });
       });
     }, undefined, () => { if (!disposed) fail.current(); });
 
@@ -509,6 +670,8 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
       const r = box.getBoundingClientRect();
       W = Math.max(1, r.width); H = Math.max(1, r.height);
       renderer.setSize(W, H, false);
+      composer.setSize(W, H);
+      composer.setPixelRatio(renderer.getPixelRatio());
       camera.aspect = W / H;
     };
     resize();
@@ -527,6 +690,8 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
       if (id !== shot) { shot = id; cut = true; if (shotEl.current) shotEl.current.textContent = name; }
     };
 
+    const ta = new THREE.Vector3(), tb = new THREE.Vector3(), h0 = new THREE.Vector3(), h1 = new THREE.Vector3(), mo = new THREE.Vector3();
+    const b0 = new THREE.Vector3(), b1 = new THREE.Vector3(), m0 = new THREE.Vector3(), m1 = new THREE.Vector3();
     let raf = 0, last = performance.now();
     const draw = (ts: number) => {
       raf = requestAnimationFrame(draw);
@@ -573,23 +738,40 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
         const slow = replaying ? SLOMO : 1;
         r.root.position.x = fx + r.off;
         const pace = replaying ? 1 : speed / V;
-        if (!frozen) r.mixer.update(dt * slow * (reduce ? 0 : GAIT * (1 + 0.15 * drive) * Math.max(pace, inGates ? 0 : 0.12)));
-        const ph = (r.action.time / clipDur) * TAU;
+        const gw = inGates || phase === "cancelled" ? 0 : Math.min(1, Math.max(pace * 2.5, after ? 0.25 : 1));
+        r.action.setEffectiveWeight(gw); r.stand.setEffectiveWeight(1 - gw);
+        r.action.timeScale = GAIT * (1 + 0.15 * drive) * Math.max(pace, 0.35);
+        r.stand.timeScale = 1;
+        if (!frozen && !reduce) r.mixer.update(dt * slow);
+        const ph = (r.action.time / (clipDur / 3)) * Math.PI; // the clip holds three strides
         // the jockey rides the stride, and pushes and rocks once the whips are up
-        r.jockey.position.y = Math.sin(ph * 2) * (0.03 + 0.025 * drive) * pace;
-        r.jockey.rotation.x = Math.sin(ph) * (0.04 + 0.09 * drive) * pace;
-        r.jockey.position.z = Math.sin(ph * 2 + 1) * 0.05 * drive * pace;
-        for (const a of r.arms) a.rotation.x = 1.95 + Math.sin(ph * 2) * 0.32 * drive * pace;
+        // saddle and rider ride the real spine; reins run to the bit, blinkers sit on the eyes
+        r.root.updateMatrixWorld(true);
+        r.bones.sp1.getWorldPosition(ta); r.bones.sp3.getWorldPosition(tb);
+        r.root.worldToLocal(ta); r.root.worldToLocal(tb);
+        r.anchor.position.set(ta.x, ta.y + BACK, ta.z + 0.02);
+        r.anchor.rotation.x = -Math.atan2(tb.y - ta.y, tb.z - ta.z);
+        r.pose(drive, ph, pace);
+        r.anchor.updateMatrixWorld(true);
+        r.gloves[0].getWorldPosition(h0); r.gloves[1].getWorldPosition(h1);
+        r.bones.mouth.getWorldPosition(mo);
+        b0.set(mo.x, mo.y + 0.02, mo.z + 0.07); b1.set(mo.x, mo.y + 0.02, mo.z - 0.07);
+        m0.lerpVectors(h0, b0, 0.5).y -= 0.05; m1.lerpVectors(h1, b1, 0.5).y -= 0.05;
+        const ra = r.reins.geometry.attributes.position as THREE.BufferAttribute;
+        [h0, m0, m0, b0, h1, m1, m1, b1].forEach((v, k) => ra.setXYZ(k, v.x, v.y, v.z));
+        ra.needsUpdate = true;
+        r.bones.eyeL.getWorldPosition(ta); r.blinkers[0].position.set(ta.x, ta.y, ta.z - 0.025); r.blinkers[0].rotation.set(-Math.PI / 2, 0, 0); r.blinkers[0].scale.set(1, 0.55, 1);
+        r.bones.eyeR.getWorldPosition(ta); r.blinkers[1].position.set(ta.x, ta.y, ta.z + 0.025); r.blinkers[1].rotation.set(Math.PI / 2, 0, 0); r.blinkers[1].scale.set(1, 0.55, 1);
         r.whip.rotation.x = drive > 0 ? 2.6 - drive * 1.2 + Math.sin(ph * 2 + 0.6) * 1.1 * drive * pace : 2.6;
         // turf and dust fly off the hind hooves
         if (!reduce && pace > 0.3 && !frozen && Math.random() < dt * slow * 26) {
           const k = dustNext++ % DUST;
-          dustPos[k * 3] = r.root.position.x - 0.9; dustPos[k * 3 + 1] = 0.25; dustPos[k * 3 + 2] = laneZ(i) + (Math.random() - 0.5) * 0.5;
+          dustPos[k * 3] = r.root.position.x - 1.3; dustPos[k * 3 + 1] = 0.25; dustPos[k * 3 + 2] = laneZ(i) + (Math.random() - 0.5) * 0.5;
           dustLife[k] = 1;
         }
         if (!reduce && pace > 0.3 && !frozen && Math.random() < dt * slow * 40) {
           const k = clodNext++ % CLODS;
-          clodPos[k * 3] = r.root.position.x - 1.0; clodPos[k * 3 + 1] = 0.08; clodPos[k * 3 + 2] = laneZ(i) + (Math.random() - 0.5) * 0.4;
+          clodPos[k * 3] = r.root.position.x - 1.4; clodPos[k * 3 + 1] = 0.08; clodPos[k * 3 + 2] = laneZ(i) + (Math.random() - 0.5) * 0.4;
           clodVel[k * 3] = speed * (0.35 + Math.random() * 0.3); clodVel[k * 3 + 1] = 1.5 + Math.random() * 2.5; clodVel[k * 3 + 2] = (Math.random() - 0.5) * 1.2;
           clodLife[k] = 0.9;
         }
@@ -601,7 +783,7 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
           dustLife[k] -= sdt * 0.9;
           dustPos[k * 3 + 1] += sdt * 0.5;
           dustPos[k * 3] += sdt * speed * 0.15;
-          const c = Math.max(0, dustLife[k]) * 0.07;
+          const c = Math.max(0, dustLife[k]) * 0.03;
           dustCol[k * 3] = c * 1.0; dustCol[k * 3 + 1] = c * 0.85; dustCol[k * 3 + 2] = c * 0.62;
           if (dustLife[k] <= 0) dustPos[k * 3 + 1] = -100;
         }
@@ -638,17 +820,17 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
         const t = reduce ? 0 : now - race.betCloseTs;
         const a = -0.55 - Math.min(0.7, t * 0.04);
         const R = 12 - Math.min(3, t * 0.12);
-        set("stalls", "The stalls", Math.cos(a) * R + 0.5, 3.4, midZ + Math.sin(a) * R, 0.3, 1.1, midZ, 38);
+        set("stalls", "The stalls", Math.cos(a) * R + 0.5, 3.8, midZ + Math.sin(a) * R, 0.3, 1.4, midZ, 40);
       } else if (running && sinceGun < 3 && !reduce) set("head", "Head-on", 50, 1.7, midZ - 0.4, fx - 2, 1.1, midZ, 22);
       else if (running && left > 7) {
         const seg = reduce ? 0 : Math.floor((sinceGun - 3) / 8) % 4;
         const d = Math.sin(now * 0.35);
-        if (seg === 0) set("track", "Tracking", fx - 3 + d, 3.1, -10, fx - 3.5, 1.0, midZ, 38);
-        else if (seg === 1) set("rail", "Rail cam", fx + 6.5, 1.2, 0.3, fx - 5, 1.0, midZ + 1.2, 46);
+        if (seg === 0) set("track", "Tracking", fx - 3 + d, 3.4, -10.5, fx - 4, 1.3, midZ, 38);
+        else if (seg === 1) set("rail", "Rail cam", fx + 7.5, 1.5, 0.3, fx - 5, 1.3, midZ + 1.2, 46);
         else if (seg === 2) set("heli", "Helicopter", fx - 15 + d * 3, 10, -15, fx - 2, 0.4, midZ + 1, 38);
         else set("front", "Front", fx + 10, 2.4, -5.8, fx - 3, 1.1, midZ, 38);
       } else if (running) set("closing", "Final 100m", fx + 7, 2.2, -6.2, fx - 1.5, 1.2, midZ, 40);
-      else if (photo) set("photo", frozen ? "Photo finish camera" : "Slow motion replay", XF, 2.3, -17, XF, 1.0, midZ, 24);
+      else if (photo) set("photo", frozen ? "Photo finish camera" : "Slow motion replay", XF, 2.6, -18, XF, 1.3, midZ, 25);
       else if (after) {
         const a = reduce ? -1.2 : -1.6 + after_u * 0.22;
         const wz = runners.length ? laneZ(star) : midZ;
@@ -702,7 +884,7 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
         (fl.s.material as THREE.SpriteMaterial).opacity = fl.life;
       }
 
-      renderer.render(scene, camera);
+      composer.render(dt);
 
       // broadcast graphics
       canvas.style.filter = frozen ? "grayscale(1) contrast(1.25) brightness(1.06)" : "";
@@ -733,7 +915,7 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
       runners.forEach((r, i) => {
         const el = tags.current[i];
         if (!el) return;
-        v3.set(r.root.position.x + 0.3, 2.35, laneZ(i)).project(camera);
+        v3.set(r.root.position.x + 0.4, 2.95, laneZ(i)).project(camera);
         const hide = photo || v3.z > 1 || v3.x < -1.15 || v3.x > 1.15 || v3.y > 1.1 || v3.y < -1.1 || shot === "head";
         el.style.opacity = hide ? "0" : "1";
         el.style.transform = `translate(${((v3.x + 1) / 2) * W}px, ${((1 - v3.y) / 2) * H}px) translate(-50%, -100%)`;

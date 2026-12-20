@@ -128,6 +128,9 @@ export function App() {
             Race account on {d.race.onEr ? "MagicBlock rollup" : "Solana"} <ArrowUpRight size={12} />
           </a>
         )}
+        <a href="https://sketchfab.com/3d-models/horse-6d0f9c1ce82f41048a282b6c47a50684" target="_blank" rel="noreferrer">
+          Horse model by MAXDESIGN-3D, CC BY 4.0 <ArrowUpRight size={12} />
+        </a>
       </footer>
 
       <AnimatePresence>

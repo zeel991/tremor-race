@@ -229,3 +229,5 @@
 .r3.slomo canvas { filter: saturate(0.75) contrast(1.08); }
 .r3.slomo .r3-tags, .r3.slomo .r3-board { opacity: 0; transition: opacity .3s; }
 @media (max-width: 639px) { .r3-lower { bottom: 44px; left: 10px; height: 34px; } .r3-lower b { font-size: 13px; } .r3-track { left: 10px; right: 110px; bottom: 14px; } }
+.r3::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(120% 100% at 50% 50%, transparent 55%, rgb(0 0 0 / 0.45)); }
+.r3-tags, .r3-bug, .r3-clock, .r3-board, .r3-shot, .r3-photo, .r3-lower, .r3-track, .r3-slomo, .r3-gun { z-index: 2; }
