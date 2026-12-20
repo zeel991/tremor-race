@@ -1,7 +1,7 @@
 // Shared Tremor UI: routing, brand, number formatting and the live price charts.
 import { useEffect, useRef, useState, type AnchorHTMLAttributes, type ReactNode } from "react";
 import { animate, useInView, useReducedMotion } from "motion/react";
-import { LINEUP } from "../../client/derby";
+import { LINEUP, type HorseInfo } from "../../client/derby";
 import type { PricePoint, RaceView } from "./useDerby";
 
 // ---------- routing (two pages, no router dependency) ----------
@@ -193,18 +193,26 @@ export function Spark({ form, i, w = 120, h = 30 }: { form: Form; i: number; w?:
   );
 }
 
-/** Official coin logos (from CoinGecko), served from app/public/tokens. */
+/** Runner logos served from app/public/tokens: crypto from CoinGecko, stock marks from Simple Icons.
+ *  Runners without one (gold, silver) show their short mark instead. */
 export const LOGO: Record<string, string> = {
-  SOL: "/tokens/sol.png", BTC: "/tokens/btc.png", ETH: "/tokens/eth.png",
-  BONK: "/tokens/bonk.jpg", WIF: "/tokens/wif.jpg", JUP: "/tokens/jup.png",
+  SOL: "/tokens/sol.png", BTC: "/tokens/btc.png", ETH: "/tokens/eth.png", XRP: "/tokens/xrp.png",
+  SUI: "/tokens/sui.png", HYPE: "/tokens/hype.jpg", BONK: "/tokens/bonk.jpg", WIF: "/tokens/wif.jpg",
+  PEPE: "/tokens/pepe.jpeg", DOGE: "/tokens/doge.png", FART: "/tokens/fartcoin.jpg", PENGU: "/tokens/pengu.png",
+  JUP: "/tokens/jup.png", JTO: "/tokens/jto.png", RAY: "/tokens/ray.jpg", PYTH: "/tokens/pyth.png",
+  DRIFT: "/tokens/drift.png", AAPL: "/tokens/apple.svg", NVDA: "/tokens/nvidia.svg", TSLA: "/tokens/tesla.svg",
 };
+const isMark = (src?: string) => !!src && src.endsWith(".svg");
 
-/** Token glyph: the coin's logo in a ring of its lane colour. */
-export function Glyph({ i, size = 28 }: { i: number; size?: number }) {
-  const h = LINEUP[i];
+/** Runner glyph: its logo in a ring of its lane colour. Pass `h` for a runner from another track. */
+export function Glyph({ i, h: given, size = 28 }: { i: number; h?: HorseInfo; size?: number }) {
+  const h = given ?? LINEUP[i];
+  if (!h) return null;
+  const src = LOGO[h.symbol];
   return (
-    <span className="glyph" style={{ width: size, height: size, ["--c" as string]: h.color }}>
-      <img src={LOGO[h.symbol]} alt={h.symbol} width={size} height={size} loading="lazy" decoding="async" />
+    <span className={`glyph ${isMark(src) ? "mark" : ""}`} style={{ width: size, height: size, ["--c" as string]: h.color }}>
+      {src ? <img src={src} alt={h.symbol} width={size} height={size} loading="lazy" decoding="async" />
+           : <b style={{ fontSize: size * 0.4 }} aria-label={h.symbol}>{h.silks}</b>}
     </span>
   );
 }

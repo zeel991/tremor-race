@@ -206,9 +206,107 @@
       "args": []
     },
     {
+      "name": "close_race",
+      "docs": [
+        "Reclaims a settled race once every ticket is claimed. The race rent returns to the",
+        "admin; whatever is left in the vault (the fee, rounding dust) goes to the treasury."
+      ],
+      "discriminator": [
+        43,
+        141,
+        231,
+        200,
+        195,
+        209,
+        100,
+        140
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "treasury",
+          "writable": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "race",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  97,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "race.race_id",
+                "account": "Race"
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "race"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "create_race",
       "docs": [
-        "Opens a new race for betting. Anyone (normally the keeper) may call it."
+        "Opens a new race on a track. Anyone (normally the keeper) may call it.",
+        "Race ids stay global so every race PDA, vault and ticket keeps its existing seeds."
       ],
       "discriminator": [
         233,
@@ -244,6 +342,10 @@
               }
             ]
           }
+        },
+        {
+          "name": "track",
+          "writable": true
         },
         {
           "name": "race",
@@ -593,6 +695,72 @@
           "type": {
             "defined": {
               "name": "ConfigParams"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "init_track",
+      "docs": [
+        "Creates a basket of runners. Races on it copy its runners at creation."
+      ],
+      "discriminator": [
+        72,
+        92,
+        101,
+        10,
+        4,
+        134,
+        161,
+        211
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "track",
+          "writable": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "track_id",
+          "type": "u8"
+        },
+        {
+          "name": "params",
+          "type": {
+            "defined": {
+              "name": "TrackParams"
             }
           }
         }
@@ -1035,6 +1203,60 @@
           }
         }
       ]
+    },
+    {
+      "name": "update_track",
+      "discriminator": [
+        160,
+        165,
+        244,
+        33,
+        85,
+        207,
+        181,
+        12
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "track",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "params",
+          "type": {
+            "defined": {
+              "name": "TrackParams"
+            }
+          }
+        }
+      ]
     }
   ],
   "accounts": [
@@ -1075,6 +1297,19 @@
         90,
         235,
         200
+      ]
+    },
+    {
+      "name": "Track",
+      "discriminator": [
+        148,
+        45,
+        9,
+        235,
+        14,
+        15,
+        36,
+        159
       ]
     },
     {
@@ -1237,6 +1472,21 @@
       "code": 6020,
       "name": "MathOverflow",
       "msg": "Arithmetic overflow"
+    },
+    {
+      "code": 6021,
+      "name": "WrongTrack",
+      "msg": "Race belongs to another track"
+    },
+    {
+      "code": 6022,
+      "name": "TrackPaused",
+      "msg": "Track is paused"
+    },
+    {
+      "code": 6023,
+      "name": "UnclaimedTickets",
+      "msg": "Race still has unclaimed tickets"
     }
   ],
   "types": [
@@ -1548,6 +1798,24 @@
           {
             "name": "paid_out",
             "type": "u64"
+          },
+          {
+            "name": "track_id",
+            "docs": [
+              "Track this race ran on, and how many of `horses` are real runners."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "num_horses",
+            "type": "u8"
+          },
+          {
+            "name": "claims",
+            "docs": [
+              "Tickets claimed (and closed) so far; the race can be closed once this equals `tickets`."
+            ],
+            "type": "u32"
           }
         ]
       }
@@ -1626,6 +1894,114 @@
       }
     },
     {
+      "name": "Track",
+      "docs": [
+        "A basket of runners (crypto majors, memes, stocks...). Each track runs its own races."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "track_id",
+            "type": "u8"
+          },
+          {
+            "name": "name",
+            "docs": [
+              "Display name, zero padded."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                16
+              ]
+            }
+          },
+          {
+            "name": "num_horses",
+            "type": "u8"
+          },
+          {
+            "name": "horses",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "Horse"
+                  }
+                },
+                6
+              ]
+            }
+          },
+          {
+            "name": "last_race_id",
+            "docs": [
+              "Latest race opened on this track and the one before it (valid once has_race / race_count > 1)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "prev_race_id",
+            "type": "u64"
+          },
+          {
+            "name": "race_count",
+            "type": "u64"
+          },
+          {
+            "name": "paused",
+            "type": "bool"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "TrackParams",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "name",
+            "type": {
+              "array": [
+                "u8",
+                16
+              ]
+            }
+          },
+          {
+            "name": "num_horses",
+            "type": "u8"
+          },
+          {
+            "name": "horses",
+            "docs": [
+              "Slots at index >= num_horses are ignored (pass Pubkey::default())."
+            ],
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "Horse"
+                  }
+                },
+                6
+              ]
+            }
+          },
+          {
+            "name": "paused",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
       "name": "Vault",
       "type": {
         "kind": "struct",
@@ -1657,6 +2033,11 @@
       "name": "TICKET_SEED",
       "type": "bytes",
       "value": "[116, 105, 99, 107, 101, 116]"
+    },
+    {
+      "name": "TRACK_SEED",
+      "type": "bytes",
+      "value": "[116, 114, 97, 99, 107]"
     },
     {
       "name": "VAULT_SEED",

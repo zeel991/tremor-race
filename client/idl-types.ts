@@ -212,9 +212,107 @@ export type TokenDerby = {
       "args": []
     },
     {
+      "name": "closeRace",
+      "docs": [
+        "Reclaims a settled race once every ticket is claimed. The race rent returns to the",
+        "admin; whatever is left in the vault (the fee, rounding dust) goes to the treasury."
+      ],
+      "discriminator": [
+        43,
+        141,
+        231,
+        200,
+        195,
+        209,
+        100,
+        140
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "treasury",
+          "writable": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "race",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  97,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "race.raceId",
+                "account": "race"
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "race"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "createRace",
       "docs": [
-        "Opens a new race for betting. Anyone (normally the keeper) may call it."
+        "Opens a new race on a track. Anyone (normally the keeper) may call it.",
+        "Race ids stay global so every race PDA, vault and ticket keeps its existing seeds."
       ],
       "discriminator": [
         233,
@@ -250,6 +348,10 @@ export type TokenDerby = {
               }
             ]
           }
+        },
+        {
+          "name": "track",
+          "writable": true
         },
         {
           "name": "race",
@@ -599,6 +701,72 @@ export type TokenDerby = {
           "type": {
             "defined": {
               "name": "configParams"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "initTrack",
+      "docs": [
+        "Creates a basket of runners. Races on it copy its runners at creation."
+      ],
+      "discriminator": [
+        72,
+        92,
+        101,
+        10,
+        4,
+        134,
+        161,
+        211
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "track",
+          "writable": true
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "trackId",
+          "type": "u8"
+        },
+        {
+          "name": "params",
+          "type": {
+            "defined": {
+              "name": "trackParams"
             }
           }
         }
@@ -1041,6 +1209,60 @@ export type TokenDerby = {
           }
         }
       ]
+    },
+    {
+      "name": "updateTrack",
+      "discriminator": [
+        160,
+        165,
+        244,
+        33,
+        85,
+        207,
+        181,
+        12
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "track",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "params",
+          "type": {
+            "defined": {
+              "name": "trackParams"
+            }
+          }
+        }
+      ]
     }
   ],
   "accounts": [
@@ -1081,6 +1303,19 @@ export type TokenDerby = {
         90,
         235,
         200
+      ]
+    },
+    {
+      "name": "track",
+      "discriminator": [
+        148,
+        45,
+        9,
+        235,
+        14,
+        15,
+        36,
+        159
       ]
     },
     {
@@ -1243,6 +1478,21 @@ export type TokenDerby = {
       "code": 6020,
       "name": "mathOverflow",
       "msg": "Arithmetic overflow"
+    },
+    {
+      "code": 6021,
+      "name": "wrongTrack",
+      "msg": "Race belongs to another track"
+    },
+    {
+      "code": 6022,
+      "name": "trackPaused",
+      "msg": "Track is paused"
+    },
+    {
+      "code": 6023,
+      "name": "unclaimedTickets",
+      "msg": "Race still has unclaimed tickets"
     }
   ],
   "types": [
@@ -1554,6 +1804,24 @@ export type TokenDerby = {
           {
             "name": "paidOut",
             "type": "u64"
+          },
+          {
+            "name": "trackId",
+            "docs": [
+              "Track this race ran on, and how many of `horses` are real runners."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "numHorses",
+            "type": "u8"
+          },
+          {
+            "name": "claims",
+            "docs": [
+              "Tickets claimed (and closed) so far; the race can be closed once this equals `tickets`."
+            ],
+            "type": "u32"
           }
         ]
       }
@@ -1632,6 +1900,114 @@ export type TokenDerby = {
       }
     },
     {
+      "name": "track",
+      "docs": [
+        "A basket of runners (crypto majors, memes, stocks...). Each track runs its own races."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "trackId",
+            "type": "u8"
+          },
+          {
+            "name": "name",
+            "docs": [
+              "Display name, zero padded."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                16
+              ]
+            }
+          },
+          {
+            "name": "numHorses",
+            "type": "u8"
+          },
+          {
+            "name": "horses",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "horse"
+                  }
+                },
+                6
+              ]
+            }
+          },
+          {
+            "name": "lastRaceId",
+            "docs": [
+              "Latest race opened on this track and the one before it (valid once has_race / race_count > 1)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "prevRaceId",
+            "type": "u64"
+          },
+          {
+            "name": "raceCount",
+            "type": "u64"
+          },
+          {
+            "name": "paused",
+            "type": "bool"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "trackParams",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "name",
+            "type": {
+              "array": [
+                "u8",
+                16
+              ]
+            }
+          },
+          {
+            "name": "numHorses",
+            "type": "u8"
+          },
+          {
+            "name": "horses",
+            "docs": [
+              "Slots at index >= num_horses are ignored (pass Pubkey::default())."
+            ],
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "horse"
+                  }
+                },
+                6
+              ]
+            }
+          },
+          {
+            "name": "paused",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
       "name": "vault",
       "type": {
         "kind": "struct",
@@ -1663,6 +2039,11 @@ export type TokenDerby = {
       "name": "ticketSeed",
       "type": "bytes",
       "value": "[116, 105, 99, 107, 101, 116]"
+    },
+    {
+      "name": "trackSeed",
+      "type": "bytes",
+      "value": "[116, 114, 97, 99, 107]"
     },
     {
       "name": "vaultSeed",

@@ -11,10 +11,12 @@ pub fn change_ppm(start: i64, now: i64) -> Option<i64> {
     i64::try_from(v).ok()
 }
 
-/// Every horse sharing the best change wins.
-pub fn winner_mask(ppm: &[i64; NUM_HORSES]) -> u8 {
-    let best = *ppm.iter().max().unwrap();
-    ppm.iter()
+/// Every runner (among the first `n`) sharing the best change wins.
+pub fn winner_mask(ppm: &[i64; NUM_HORSES], n: usize) -> u8 {
+    let n = n.clamp(1, NUM_HORSES);
+    let best = *ppm[..n].iter().max().unwrap();
+    ppm[..n]
+        .iter()
         .enumerate()
         .filter(|(_, p)| **p == best)
         .fold(0u8, |m, (i, _)| m | (1 << i))
@@ -84,9 +86,12 @@ mod tests {
 
     #[test]
     fn winners_and_ties() {
-        assert_eq!(winner_mask(&[1, 5, 3, -2, 0, 4]), 0b000010);
-        assert_eq!(winner_mask(&[7, 5, 7, -2, 0, 4]), 0b000101);
-        assert_eq!(winner_mask(&[0; 6]), 0b111111);
+        assert_eq!(winner_mask(&[1, 5, 3, -2, 0, 4], NUM_HORSES), 0b000010);
+        assert_eq!(winner_mask(&[7, 5, 7, -2, 0, 4], NUM_HORSES), 0b000101);
+        assert_eq!(winner_mask(&[0; 6], NUM_HORSES), 0b111111);
+        // a five-runner track ignores the unused sixth slot
+        assert_eq!(winner_mask(&[1, 5, 3, -2, 0, 9], 5), 0b000010);
+        assert_eq!(winner_mask(&[0; 6], 5), 0b011111);
     }
 
     #[test]

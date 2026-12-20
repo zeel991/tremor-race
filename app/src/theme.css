@@ -97,6 +97,9 @@ a { color: inherit; }
 .seismo-labels .sym { font-weight: 600; }
 .glyph { display: inline-block; border-radius: 50%; flex: none; overflow: hidden; background: var(--surface-3); box-shadow: 0 0 0 1.5px var(--c), 0 0 12px -2px var(--c); }
 .glyph img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.glyph.mark { background: color-mix(in srgb, var(--c) 28%, var(--surface-3)); }
+.glyph.mark img { object-fit: contain; padding: 22%; box-sizing: border-box; }
+.glyph b { display: grid; place-items: center; width: 100%; height: 100%; color: var(--bg); background: var(--c); font-weight: 700; letter-spacing: -0.02em; }
 .spark { display: block; width: 100%; height: 30px; }
 .odo { display: inline-flex; line-height: 1.15; height: 1.15em; overflow: hidden; vertical-align: bottom; }
 .odo-d { display: inline-block; height: 1.15em; overflow: hidden; }

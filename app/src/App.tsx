@@ -5,12 +5,13 @@ import { WalletReadyState } from "@solana/wallet-adapter-base";
 import {
   SpeakerHigh, SpeakerSlash, Wallet, Lightning, ArrowUpRight, Copy, Drop, CaretDown, SignOut, Trophy, Megaphone,
 } from "@phosphor-icons/react";
-import { LINEUP, PROGRAM_ID, LAMPORTS, ER_RPC, fmtSol, oddsFor, feedToNumber, ticketOutcome } from "../../client/derby";
+import { LINEUP, TRACK, TRACKS, PROGRAM_ID, LAMPORTS, ER_RPC, BASE_RPC, fmtSol, oddsFor, feedToNumber, ticketOutcome, trackPda, readOnlyProgram, toNum } from "../../client/derby";
+import { Connection } from "@solana/web3.js";
 import { usePlayer } from "./Root";
-import { useDerby, type RaceView, type HistoryPoint, type TicketView } from "./useDerby";
+import { useDerby, fetchRace, type RaceView, type HistoryPoint, type TicketView } from "./useDerby";
 import { sfx, setSound, soundOn } from "./sound";
 import {
-  Wordmark, Glyph, Odometer, Seismo, Spark, formWindow, fmtPrice, fmtClock, pctLabel, phaseOf, seriesPath, useNow, type Phase,
+  A, Wordmark, Glyph, Odometer, Seismo, Spark, formWindow, fmtPrice, fmtClock, pctLabel, phaseOf, seriesPath, useNow, type Phase,
 } from "./ui";
 import { RaceCanvas } from "./RaceCanvas";
 import "./app.css";
@@ -59,6 +60,9 @@ export function App() {
   }, [d.race, d.livePpm, d.history, phase, now]);
 
   const racing = phase === "running" || phase === "finished" || phase === "cancelled";
+  // A market-hours track whose feeds have gone quiet, with no race in play
+  const stalest = d.feeds.reduce((m, f) => Math.max(m, f ? now - f.publishTime : Infinity), 0);
+  const marketClosed = !!TRACK.marketHours && d.feeds.some(Boolean) && stalest > 120 && phase !== "running" && phase !== "betting" && phase !== "gates";
   const lowFunds = player?.kind === "burner" && d.balance !== null && d.balance < 0.02 * LAMPORTS;
 
   return (
@@ -76,6 +80,13 @@ export function App() {
             try { const sig = await d.base.requestAirdrop(player.publicKey, LAMPORTS); notify("Airdrop requested", baseTx(sig)); }
             catch (e) { notify(`Airdrop failed: ${String(e).slice(0, 80)}. Send devnet SOL to the address instead.`, undefined, true); }
           }}>Request airdrop</button>
+        </div>
+      )}
+
+      <TrackTabs now={now} />
+      {marketClosed && (
+        <div className="app-banner">
+          <span><b>{TRACK.name} is closed.</b> Stocks and metals only publish prices while their markets trade, so races here run on weekdays. The other tracks race around the clock.</span>
         </div>
       )}
 
@@ -126,6 +137,63 @@ export function App() {
         )}
       </AnimatePresence>
     </div>
+  );
+}
+
+// ---------- track switcher ----------
+
+const tracksConn = new Connection(BASE_RPC, "confirmed");
+const tracksCoder = readOnlyProgram(tracksConn).coder;
+type TrackLive = { race: RaceView | null };
+
+/** Every track's current race, polled together so the tabs show what's live where. */
+function useAllTracks() {
+  const [live, setLive] = useState<Record<number, TrackLive>>({});
+  useEffect(() => {
+    let on = true;
+    const load = async () => {
+      try {
+        const infos = await tracksConn.getMultipleAccountsInfo(TRACKS.map((t) => trackPda(t.id)));
+        const out: Record<number, TrackLive> = {};
+        await Promise.all(TRACKS.map(async (t, k) => {
+          const info = infos[k];
+          if (!info) return;
+          const tr = tracksCoder.accounts.decode("track", info.data);
+          out[t.id] = { race: toNum(tr.raceCount) > 0 ? await fetchRace(toNum(tr.lastRaceId)).catch(() => null) : null };
+        }));
+        if (on) setLive(out);
+      } catch (e) { console.warn(e); }
+    };
+    load();
+    const t = setInterval(load, 5000);
+    return () => { on = false; clearInterval(t); };
+  }, []);
+  return live;
+}
+
+function TrackTabs({ now }: { now: number }) {
+  const live = useAllTracks();
+  return (
+    <nav className="tracks" aria-label="Tracks">
+      {TRACKS.map((t) => {
+        const r = live[t.id]?.race ?? null;
+        const ph = phaseOf(r, now);
+        const status = !r ? (t.marketHours ? "Market hours" : "Starting") : ph === "betting" ? `Betting ${fmtClock(r.betCloseTs - now)}`
+          : ph === "running" ? (now < r.endTs ? `Racing ${fmtClock(r.endTs - now)}` : "Photo finish") : ph === "gates" ? "Loading gates"
+          : t.marketHours ? "Closed" : "Next race soon";
+        const on = t.id === TRACK.id;
+        return (
+          <A key={t.key} to={`/play/${t.key}`} className={`track ${on ? "on" : ""}`} aria-current={on ? "page" : undefined}>
+            {on && <motion.span layoutId="track-on" className="track-bg" transition={SPRING} />}
+            <span className="track-glyphs">{t.runners.slice(0, 4).map((h, i) => <Glyph key={h.symbol} i={i} h={h} size={20} />)}</span>
+            <span className="track-txt">
+              <b>{t.name}</b>
+              <small className={`num ${ph === "betting" ? "acc" : ph === "running" ? "hot" : ""}`}>{status}</small>
+            </span>
+          </A>
+        );
+      })}
+    </nav>
   );
 }
 
@@ -219,6 +287,7 @@ function WalletButton() {
 
 function StageHead({ race, phase, now }: { race: RaceView | null; phase: Phase; now: number }) {
   let title = "Connecting to the track", sub = "Reading the latest race from Solana";
+  if (!race && TRACK.marketHours) { title = "Waiting for the opening bell"; sub = "These are the last traded prices. Races start once the markets reopen."; }
   if (race) {
     const winners = LINEUP.filter((_, i) => race.winnerMask & (1 << i)).map((h) => h.symbol).join(" & ");
     if (phase === "betting") { title = "Pick your runner"; sub = `Betting closes in ${fmtClock(race.betCloseTs - now)}. Pot ${fmtSol(race.totalPool)} SOL across ${race.tickets} tickets.`; }
@@ -524,7 +593,7 @@ function Tickets({ tickets, claim, notify, hasPlayer }: {
   return (
     <div className="card">
       <h2>Your tickets</h2>
-      {tickets.length === 0 && <p className="muted small">No tickets in the last three races.</p>}
+      {tickets.length === 0 && <p className="muted small">No open tickets. Winnings and refunds show here until you claim them.</p>}
       <AnimatePresence initial={false}>
         {tickets.map((t) => {
           const key = `${t.raceId}-${t.horse}`;
@@ -540,9 +609,9 @@ function Tickets({ tickets, claim, notify, hasPlayer }: {
           }
           return (
             <motion.div key={key} className={`ticket ${tone}`} layout initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, height: 0 }}>
-              <Glyph i={t.horse} size={24} />
+              <Glyph i={t.horse} h={t.runner} size={24} />
               <div className="t-main">
-                <b>{LINEUP[t.horse].symbol} <span className="num dim">#{t.raceId}</span></b>
+                <b>{t.runner.symbol} <span className="num dim">{TRACKS[t.trackId]?.name} #{t.raceId}</span></b>
                 <span className="num muted">{fmtSol(t.amount)} SOL · {state}</span>
               </div>
               {action && (

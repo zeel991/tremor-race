@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Connection, PublicKey } from "@solana/web3.js";
 import {
-  BASE_RPC, ER_RPC, LINEUP, NUM_HORSES, PROGRAM_ID, BN,
-  configPda, racePda, vaultPda, ticketPda, readOnlyProgram, makeProgram,
+  BASE_RPC, ER_RPC, LINEUP, TRACK, TRACKS, PROGRAM_ID, BN, type HorseInfo,
+  configPda, racePda, vaultPda, ticketPda, trackPda, readOnlyProgram, makeProgram,
   decodeFeed, statusName, toNum, changePpm, type FeedPrice, type RaceStatusName,
 } from "../../client/derby";
 import type { Player } from "./Root";
 
 export interface RaceView {
   id: number;
+  trackId: number;
+  numHorses: number;
   address: PublicKey;
   status: RaceStatusName;
   onEr: boolean;
@@ -27,18 +29,18 @@ export interface RaceView {
   tickCount: number;
 }
 
-export interface TicketView { raceId: number; horse: number; amount: bigint; race: RaceView | null }
+export interface TicketView { raceId: number; trackId: number; horse: number; runner: HorseInfo; amount: bigint; race: RaceView | null }
 export interface HistoryPoint { t: number; ppm: number[] }
 /** One oracle sample per second: unix seconds + a price per horse (null if the feed was missing). */
 export interface PricePoint { t: number; p: (number | null)[] }
 
-const PRICE_KEY = "token-derby-prices";
+const priceKey = () => `tremor-prices-${TRACK.key}`;
 const PRICE_WINDOW_S = 30 * 60; // keep the last 30 minutes of form
 function loadPrices(): PricePoint[] {
   try {
-    const raw = JSON.parse(localStorage.getItem(PRICE_KEY) ?? "[]") as PricePoint[];
+    const raw = JSON.parse(localStorage.getItem(priceKey()) ?? "[]") as PricePoint[];
     const cutoff = Date.now() / 1000 - PRICE_WINDOW_S;
-    return raw.filter((x) => x.t >= cutoff && Array.isArray(x.p) && x.p.length === NUM_HORSES);
+    return raw.filter((x) => x.t >= cutoff && Array.isArray(x.p) && x.p.length === LINEUP.length);
   } catch { return []; }
 }
 
@@ -49,8 +51,9 @@ const big = (x: BN) => BigInt(x.toString());
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function toView(id: number, address: PublicKey, d: any, onEr: boolean): RaceView {
+  const n: number = d.numHorses; // unused slots on a smaller track are dropped here
   return {
-    id, address, onEr,
+    id, address, onEr, trackId: d.trackId, numHorses: n,
     status: statusName(d.status),
     createdTs: toNum(d.createdTs),
     betCloseTs: toNum(d.betCloseTs),
@@ -58,9 +61,9 @@ function toView(id: number, address: PublicKey, d: any, onEr: boolean): RaceView
     endTs: toNum(d.endTs),
     raceSecs: d.raceSecs,
     feeBps: d.feeBps,
-    startPrice: d.startPrice.map(big),
-    changePpm: d.changePpm.map(toNum),
-    pools: d.pools.map(big),
+    startPrice: d.startPrice.slice(0, n).map(big),
+    changePpm: d.changePpm.slice(0, n).map(toNum),
+    pools: d.pools.slice(0, n).map(big),
     totalPool: big(d.totalPool),
     tickets: d.tickets,
     winnerMask: d.winnerMask,
@@ -69,11 +72,14 @@ function toView(id: number, address: PublicKey, d: any, onEr: boolean): RaceView
 }
 
 /** Reads a race from wherever it currently lives: base when undelegated, the ER while racing. */
-async function fetchRace(id: number): Promise<RaceView | null> {
+export async function fetchRace(id: number): Promise<RaceView | null> {
   const address = racePda(id);
   const info = await base.getAccountInfo(address);
   if (!info) return null;
-  if (info.owner.equals(PROGRAM_ID)) return toView(id, address, coder.accounts.decode("race", info.data), false);
+  if (info.owner.equals(PROGRAM_ID)) {
+    try { return toView(id, address, coder.accounts.decode("race", info.data), false); }
+    catch { return null; } // races from before tracks existed use the old layout
+  }
   const erInfo = await er.getAccountInfo(address).catch(() => null);
   if (erInfo?.owner.equals(PROGRAM_ID)) return toView(id, address, coder.accounts.decode("race", erInfo.data), true);
   return null; // in flight between layers
@@ -83,7 +89,8 @@ export function useDerby(player: Player | null) {
   const [latestId, setLatestId] = useState<number | null>(null);
   const [race, setRace] = useState<RaceView | null>(null);
   const [lastRace, setLastRace] = useState<RaceView | null>(null);
-  const [feeds, setFeeds] = useState<(FeedPrice | null)[]>(Array(NUM_HORSES).fill(null));
+  const [lastId, setLastId] = useState<number | null>(null);
+  const [feeds, setFeeds] = useState<(FeedPrice | null)[]>(Array(LINEUP.length).fill(null));
   const [tickets, setTickets] = useState<TicketView[]>([]);
   const [balance, setBalance] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -94,16 +101,18 @@ export function useDerby(player: Player | null) {
   const raceRef = useRef<RaceView | null>(null);
   raceRef.current = race;
 
-  // Latest race id from config (new races appear here).
+  // Latest race on this track (the track account points at its newest and previous race).
   useEffect(() => {
     let live = true;
     const load = async () => {
       try {
-        const info = await base.getAccountInfo(configPda());
-        if (!info) { setError("Program config not found on devnet. Start the keeper."); return; }
-        const cfg = coder.accounts.decode("config", info.data);
-        const next = toNum(cfg.nextRaceId);
-        if (live) setLatestId(next > 0 ? next - 1 : null);
+        const info = await base.getAccountInfo(trackPda(TRACK.id));
+        if (!info) { setError("This track isn't set up on devnet yet. Start the keeper."); return; }
+        const tr = coder.accounts.decode("track", info.data);
+        const count = toNum(tr.raceCount);
+        if (!live) return;
+        setLatestId(count > 0 ? toNum(tr.lastRaceId) : null);
+        setLastId(count > 1 ? toNum(tr.prevRaceId) : null);
       } catch (e) { console.warn(e); }
     };
     load();
@@ -125,9 +134,9 @@ export function useDerby(player: Player | null) {
       if (live) timer = setTimeout(loop, fast ? 400 : 1500);
     };
     loop();
-    if (latestId > 0) fetchRace(latestId - 1).then((r) => live && setLastRace(r)).catch(() => {});
+    if (lastId !== null) fetchRace(lastId).then((r) => live && setLastRace(r)).catch(() => {});
     return () => { live = false; clearTimeout(timer); };
-  }, [latestId]);
+  }, [latestId, lastId]);
 
   // Live oracle prices, read on the ER (base copies are stale).
   useEffect(() => {
@@ -142,10 +151,10 @@ export function useDerby(player: Player | null) {
         const t = Math.floor(Date.now() / 1000);
         if (t > lastSample.current && decoded.some(Boolean)) {
           lastSample.current = t;
-          const point = { t, p: decoded.map((f, k) => (f ? Number(f.price) / 10 ** LINEUP[k].decimals : null)) };
+          const point = { t, p: decoded.map((f) => (f ? Number(f.price) / 10 ** f.decimals : null)) };
           setPrices((prev) => {
             const next = [...prev, point].filter((x) => x.t >= t - PRICE_WINDOW_S);
-            if (t % 5 === 0) try { localStorage.setItem(PRICE_KEY, JSON.stringify(next)); } catch { /* storage full */ }
+            if (t % 5 === 0) try { localStorage.setItem(priceKey(), JSON.stringify(next)); } catch { /* storage full */ }
             return next;
           });
         }
@@ -158,7 +167,7 @@ export function useDerby(player: Player | null) {
 
   // Client-side replay history while running (the chain stores the start, final and current tick).
   const livePpm = useMemo(() => {
-    if (!race || race.status !== "running") return race?.changePpm ?? Array(NUM_HORSES).fill(0);
+    if (!race || race.status !== "running") return race?.changePpm ?? Array(LINEUP.length).fill(0);
     return race.startPrice.map((s, i) => (feeds[i] ? changePpm(s, feeds[i]!.price) : race.changePpm[i]));
   }, [race, feeds]);
 
@@ -170,27 +179,37 @@ export function useDerby(player: Player | null) {
     }
   }, [livePpm, race]);
 
-  // Player balance + tickets in the last three races.
+  // Player balance + every open ticket, on any track (tickets close when claimed).
   const refreshPlayer = useCallback(async () => {
-    if (!player || latestId === null) { setTickets([]); setBalance(null); return; }
+    if (!player) { setTickets([]); setBalance(null); return; }
     try {
       setBalance(await base.getBalance(player.publicKey));
-      const ids = [latestId, latestId - 1, latestId - 2].filter((i) => i >= 0);
-      const keys = ids.flatMap((id) => LINEUP.map((_, h) => ticketPda(racePda(id), player.publicKey, h)));
-      const infos = await base.getMultipleAccountsInfo(keys);
-      const races = new Map<number, RaceView | null>();
+      // Ticket = 8 discriminator + race(32) + player(32) + horse + amount + bump
+      const accts = await base.getProgramAccounts(PROGRAM_ID, {
+        filters: [{ dataSize: 82 }, { memcmp: { offset: 40, bytes: player.publicKey.toBase58() } }],
+      });
       const out: TicketView[] = [];
-      for (let k = 0; k < keys.length; k++) {
-        const info = infos[k];
-        if (!info) continue;
-        const id = ids[Math.floor(k / NUM_HORSES)];
-        if (!races.has(id)) races.set(id, await fetchRace(id).catch(() => null));
-        const t = coder.accounts.decode("ticket", info.data);
-        out.push({ raceId: id, horse: t.horse, amount: big(t.amount), race: races.get(id) ?? null });
+      const byRace = new Map<string, RaceView | null>();
+      for (const a of accts) {
+        const t = coder.accounts.decode("ticket", a.account.data);
+        const key = (t.race as PublicKey).toBase58();
+        if (!byRace.has(key)) {
+          const info = await base.getAccountInfo(t.race);
+          let id: number | null = null;
+          if (info?.owner.equals(PROGRAM_ID)) { try { id = toNum(coder.accounts.decode("race", info.data).raceId); } catch { /* old layout */ } }
+          else if (info) { const e = await er.getAccountInfo(t.race).catch(() => null); if (e) try { id = toNum(coder.accounts.decode("race", e.data).raceId); } catch { /* */ } }
+          byRace.set(key, id === null ? null : await fetchRace(id).catch(() => null));
+        }
+        const r = byRace.get(key);
+        if (!r) continue; // race from before tracks, or mid-flight between layers
+        const runner = TRACKS.find((x) => x.id === r.trackId)?.runners[t.horse];
+        if (!runner) continue;
+        out.push({ raceId: r.id, trackId: r.trackId, horse: t.horse, runner, amount: big(t.amount), race: r });
       }
+      out.sort((a, b) => b.raceId - a.raceId || a.horse - b.horse);
       setTickets(out);
     } catch (e) { console.warn(e); }
-  }, [player, latestId]);
+  }, [player]);
 
   useEffect(() => {
     refreshPlayer();
@@ -201,6 +220,7 @@ export function useDerby(player: Player | null) {
   const placeBet = useCallback(async (horse: number, lamports: number) => {
     if (!player || !race) throw new Error("connect a wallet first");
     const program = makeProgram(base, player.wallet);
+    if (race.trackId !== TRACK.id) throw new Error("race belongs to another track");
     const sig = await program.methods.placeBet(horse, new BN(lamports)).accountsPartial({
       player: player.publicKey, config: configPda(), race: race.address, vault: vaultPda(race.address),
       ticket: ticketPda(race.address, player.publicKey, horse),

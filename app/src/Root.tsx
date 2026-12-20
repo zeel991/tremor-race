@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { ConnectionProvider, WalletProvider, useAnchorWallet } from "@solana/wallet-adapter-react";
 import { Keypair, Transaction, VersionedTransaction, type PublicKey } from "@solana/web3.js";
 import type { Wallet } from "@coral-xyz/anchor";
+import { TRACKS, setTrack } from "../../client/derby";
 import { BASE_RPC, BASE_WS } from "../../client/derby";
 import { App } from "./App";
 import { Landing } from "./landing/Landing";
@@ -59,7 +60,12 @@ function Page() {
   useEffect(() => {
     document.title = path.startsWith("/play") ? "Play · Tremor" : "Tremor: race the market, live";
   }, [path]);
-  return path.startsWith("/play") ? <App /> : <Landing />;
+  if (!path.startsWith("/play")) { setTrack(TRACKS[0].id); return <Landing />; }
+  // /play/<track>: pick the basket before rendering, and remount the game page per track
+  const key = path.split("/")[2];
+  const track = TRACKS.find((t) => t.key === key) ?? TRACKS[0];
+  setTrack(track.id);
+  return <App key={track.id} />;
 }
 
 export function Root() {

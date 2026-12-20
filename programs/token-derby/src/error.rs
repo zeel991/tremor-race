@@ -44,4 +44,10 @@ pub enum DerbyError {
     VaultShort,
     #[msg("Arithmetic overflow")]
     MathOverflow,
+    #[msg("Race belongs to another track")]
+    WrongTrack,
+    #[msg("Track is paused")]
+    TrackPaused,
+    #[msg("Race still has unclaimed tickets")]
+    UnclaimedTickets,
 }

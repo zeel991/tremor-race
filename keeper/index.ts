@@ -1,4 +1,4 @@
-// Token Derby keeper: runs races back to back.
+// Tremor keeper: runs races back to back on every track (basket) at once.
 //   create_race (base) → wait for betting to close → delegate_race (base)
 //   → start_race / tick every second / finish_race (ER) → wait for settlement → sweep_fee (base)
 // Usage: npm run keeper -- [--races N] [--bots N] [--bet-secs S] [--race-secs S] [--once]
@@ -11,8 +11,8 @@ import {
 } from "@solana/web3.js";
 import type { Wallet } from "@coral-xyz/anchor";
 import {
-  BASE_RPC, ER_RPC, ER_VALIDATOR, LINEUP, NUM_HORSES, PROGRAM_ID, BN, LAMPORTS,
-  configPda, racePda, vaultPda, ticketPda, makeProgram, statusName, toNum, fmtSol, delegationStatus,
+  BASE_RPC, ER_RPC, ER_VALIDATOR, NUM_HORSES, PROGRAM_ID, BN, LAMPORTS, TRACKS, type TrackInfo,
+  configPda, racePda, vaultPda, ticketPda, trackPda, makeProgram, statusName, toNum, fmtSol, delegationStatus, decodeFeed,
 } from "../client/derby";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -56,7 +56,11 @@ const baseConn = new Connection(BASE_RPC, "confirmed");
 const erConn = new Connection(ER_RPC, "confirmed");
 const base = makeProgram(baseConn, walletFrom(keeper));
 const er = makeProgram(erConn, walletFrom(keeper));
-const feeds = LINEUP.map((h) => ({ pubkey: h.feed, isSigner: false, isWritable: false }));
+const feedsOf = (t: TrackInfo) => t.runners.map((h) => ({ pubkey: h.feed, isSigner: false, isWritable: false }));
+const ONLY = arg("tracks")?.split(",").map(Number); // e.g. --tracks 0,1
+const ACTIVE = TRACKS.filter((t) => !ONLY || ONLY.includes(t.id));
+const sym8 = (s: string) => Array.from(new TextEncoder().encode(s.padEnd(8, "\0"))).slice(0, 8);
+const name16 = (s: string) => Array.from(new TextEncoder().encode(s.padEnd(16, "\0"))).slice(0, 16);
 
 async function retry<T>(label: string, fn: () => Promise<T>, tries = 8, waitMs = 1500): Promise<T> {
   let last: unknown;
@@ -80,21 +84,48 @@ async function ensureConfig() {
     raceSecs: RACE_SECS,
     maxAgeS: 5,
     minBet: new BN(MIN_BET),
-    horses: LINEUP.map((h) => ({
-      feed: h.feed,
-      symbol: Array.from(new TextEncoder().encode(h.symbol.padEnd(8, "\0"))).slice(0, 8),
-    })),
+    // Config's own lineup is unused since tracks exist; it keeps the first track's runners.
+    horses: TRACKS[0].runners.map((h) => ({ feed: h.feed, symbol: sym8(h.symbol) })),
   };
   const existing = await base.account.config.fetchNullable(cfg);
   if (!existing) {
     const sig = await base.methods.initConfig(params).accountsPartial({ admin: keeper.publicKey, config: cfg }).rpc();
     log("config initialised", baseTx(sig));
-  } else if (existing.betSecs !== BET_SECS || existing.raceSecs !== RACE_SECS ||
-             existing.horses.some((h, i) => !h.feed.equals(LINEUP[i].feed))) {
+  } else if (existing.betSecs !== BET_SECS || existing.raceSecs !== RACE_SECS) {
     const sig = await base.methods.updateConfig(params).accountsPartial({ admin: keeper.publicKey, config: cfg }).rpc();
     log("config updated", baseTx(sig));
   }
   return base.account.config.fetch(cfg);
+}
+
+async function ensureTracks() {
+  for (const t of TRACKS) {
+    const horses = Array.from({ length: NUM_HORSES }, (_, i) => t.runners[i]
+      ? { feed: t.runners[i].feed, symbol: sym8(t.runners[i].symbol) }
+      : { feed: PublicKey.default, symbol: sym8("") });
+    const params = { name: name16(t.name), numHorses: t.runners.length, horses, paused: false };
+    const pda = trackPda(t.id);
+    const existing = await base.account.track.fetchNullable(pda);
+    if (!existing) {
+      const sig = await base.methods.initTrack(t.id, params).accountsPartial({ admin: keeper.publicKey, config: configPda(), track: pda }).rpc();
+      log(`track ${t.id} ${t.name} created`, baseTx(sig));
+    } else if (existing.numHorses !== t.runners.length || t.runners.some((h, i) => !existing.horses[i].feed.equals(h.feed))) {
+      const sig = await base.methods.updateTrack(params).accountsPartial({ admin: keeper.publicKey, config: configPda(), track: pda }).rpc();
+      log(`track ${t.id} ${t.name} updated`, baseTx(sig));
+    }
+  }
+}
+
+/** Seconds since the stalest of a track's feeds last published on the ER (Infinity if unreadable). */
+async function feedAge(t: TrackInfo): Promise<number> {
+  const infos = await erConn.getMultipleAccountsInfo(t.runners.map((h) => h.feed));
+  let worst = 0;
+  for (const a of infos) {
+    const f = a ? decodeFeed(a.data) : null;
+    if (!f || f.postedSlot === 0n) return Infinity;
+    worst = Math.max(worst, Date.now() / 1000 - f.publishTime);
+  }
+  return worst;
 }
 
 // ───────── demo bots ─────────
@@ -117,11 +148,11 @@ async function fundBots(bots: Keypair[]) {
     }
   }
 }
-async function botBets(bots: Keypair[], raceId: number, closeTs: number) {
+async function botBets(t: TrackInfo, bots: Keypair[], raceId: number, closeTs: number) {
   const race = racePda(raceId);
   for (const b of bots) {
     if (now() >= closeTs - 3) break;
-    const horse = Math.floor(Math.random() * NUM_HORSES);
+    const horse = Math.floor(Math.random() * t.runners.length);
     const amount = new BN((1 + Math.floor(Math.random() * 5)) * MIN_BET);
     const p = makeProgram(baseConn, walletFrom(b));
     try {
@@ -129,7 +160,7 @@ async function botBets(bots: Keypair[], raceId: number, closeTs: number) {
         player: b.publicKey, config: configPda(), race, vault: vaultPda(race),
         ticket: ticketPda(race, b.publicKey, horse),
       }).rpc();
-      log(`  bot ${b.publicKey.toBase58().slice(0, 4)} backs ${LINEUP[horse].symbol} for ${fmtSol(toNum(amount))} SOL`);
+      log(`  [${t.name}] bot ${b.publicKey.toBase58().slice(0, 4)} backs ${t.runners[horse].symbol} for ${fmtSol(toNum(amount))} SOL`);
     } catch (e) { log("  bot bet failed:", String(e).slice(0, 120)); }
     await sleep(1500 + Math.random() * 3000);
   }
@@ -149,30 +180,36 @@ async function botClaims(bots: Keypair[], raceId: number) {
 }
 
 // ───────── one race ─────────
-async function runRace(bots: Keypair[]) {
-  const cfg = await base.account.config.fetch(configPda());
-  const raceId = toNum(cfg.nextRaceId);
+async function runRace(t: TrackInfo, bots: Keypair[]) {
+  const feeds = feedsOf(t);
+  const LINEUP = t.runners;
+  const tag = `[${t.name}]`;
+  // Race ids are global and four loops share the counter: read it fresh on every attempt.
+  let raceId = -1;
+  const sigCreate = await retry(`${tag} create_race`, async () => {
+    raceId = toNum((await base.account.config.fetch(configPda())).nextRaceId);
+    const race = racePda(raceId);
+    return base.methods.createRace().accountsPartial({
+      payer: keeper.publicKey, config: configPda(), track: trackPda(t.id), race, vault: vaultPda(race),
+    }).rpc();
+  });
   const race = racePda(raceId);
-  const sigCreate = await retry("create_race", () =>
-    base.methods.createRace().accountsPartial({
-      payer: keeper.publicKey, config: configPda(), race, vault: vaultPda(race),
-    }).rpc());
   let r = await base.account.race.fetch(race);
   const closeTs = toNum(r.betCloseTs);
-  log(`🏇 race #${raceId} open for betting until ${new Date(closeTs * 1000).toISOString().slice(11, 19)}`, baseTx(sigCreate));
+  log(`🏇 ${tag} race #${raceId} open for betting until ${new Date(closeTs * 1000).toISOString().slice(11, 19)}`, baseTx(sigCreate));
 
-  if (bots.length) await botBets(bots, raceId, closeTs);
+  if (bots.length) await botBets(t, bots, raceId, closeTs);
   while (now() < closeTs + 1) await sleep(500);
 
   r = await base.account.race.fetch(race);
-  log(`  betting closed: ${r.tickets} tickets, pot ${fmtSol(toNum(r.totalPool))} SOL`);
+  log(`  ${tag} betting closed: ${r.tickets} tickets, pot ${fmtSol(toNum(r.totalPool))} SOL`);
 
   const sigDel = await retry("delegate_race", () =>
     base.methods.delegateRace(new BN(raceId))
       .accountsPartial({ payer: keeper.publicKey, race })
       .remainingAccounts([{ pubkey: ER_VALIDATOR, isSigner: false, isWritable: false }])
       .rpc());
-  log("  race delegated to the ER", baseTx(sigDel));
+  log(`  ${tag} race delegated to the ER`, baseTx(sigDel));
 
   // Wait until the ER sees the account (owned by our program there).
   for (let i = 0; i < 40; i++) {
@@ -181,13 +218,13 @@ async function runRace(bots: Keypair[]) {
     await sleep(500);
   }
   const ds = await delegationStatus(race).catch(() => ({ isDelegated: false }));
-  log("  router delegation status:", JSON.stringify(ds));
+  log(`  ${tag} router delegation status:`, JSON.stringify(ds));
 
   const sigStart = await retry("start_race", () =>
     er.methods.startRace().accountsPartial({ caller: keeper.publicKey, race }).remainingAccounts(feeds).rpc());
   r = await er.account.race.fetch(race);
   const endTs = toNum(r.endTs);
-  log("  🔔 and they're off!", erTx(sigStart));
+  log(`  ${tag} 🔔 and they're off!`, erTx(sigStart));
 
   let ticks = 0;
   while (now() < endTs) {
@@ -198,7 +235,7 @@ async function runRace(bots: Keypair[]) {
       if (ticks % 10 === 0) {
         const s = await er.account.race.fetch(race);
         const board = s.changePpm.map((p, i) => [LINEUP[i].symbol, toNum(p)] as const).sort((a, b) => b[1] - a[1]);
-        log("  " + board.map(([sym, p]) => `${sym} ${(p / 1e4).toFixed(4)}%`).join(" | "));
+        log(`  ${tag} ` + board.map(([sym, p]) => `${sym} ${(p / 1e4).toFixed(4)}%`).join(" | "));
       }
     } catch (e) {
       const msg = String((e as Error)?.message ?? e);
@@ -209,7 +246,7 @@ async function runRace(bots: Keypair[]) {
 
   const sigFinish = await retry("finish_race", () =>
     er.methods.finishRace().accountsPartial({ payer: keeper.publicKey, race }).remainingAccounts(feeds).rpc(), 30, 1000);
-  log(`  📸 photo finish after ${ticks} ticks`, erTx(sigFinish));
+  log(`  ${tag} 📸 photo finish after ${ticks} ticks`, erTx(sigFinish));
 
   // Wait for the commit+undelegate to land on base.
   let settled = null as Awaited<ReturnType<typeof base.account.race.fetch>> | null;
@@ -225,26 +262,48 @@ async function runRace(bots: Keypair[]) {
 
   const winners = LINEUP.filter((_, i) => settled!.winnerMask & (1 << i)).map((h) => h.symbol);
   const result = {
-    raceId, race: race.toBase58(), winners,
+    track: t.key, raceId, race: race.toBase58(), winners,
     changePpm: Object.fromEntries(settled.changePpm.map((p, i) => [LINEUP[i].symbol, toNum(p)])),
     pools: Object.fromEntries(settled.pools.map((p, i) => [LINEUP[i].symbol, toNum(p)])),
     totalPool: toNum(settled.totalPool), tickets: settled.tickets, ticks,
     sigs: { create: sigCreate, delegate: sigDel, start: sigStart, finish: sigFinish },
   };
   appendFileSync(join(here, "races.jsonl"), JSON.stringify(result) + "\n");
-  log(`  🏆 ${winners.join(" & ")} wins race #${raceId} — settled on Solana`);
+  log(`  ${tag} 🏆 ${winners.join(" & ")} wins race #${raceId} — settled on Solana`);
 
   try {
     const sig = await base.methods.sweepFee().accountsPartial({
       admin: keeper.publicKey, config: configPda(), treasury: keeper.publicKey, race, vault: vaultPda(race),
     }).rpc();
-    log("  fee swept", baseTx(sig));
+    log(`  ${tag} fee swept`, baseTx(sig));
   } catch (e) {
     const msg = String((e as Error)?.message ?? e);
     if (!msg.includes("NoFee")) log("  sweep_fee:", msg.split("\n")[0].slice(0, 140));
   }
   // Claim this race, and retry any bot tickets left over from earlier races (e.g. a devnet timeout).
-  if (bots.length) for (const id of [raceId, raceId - 1, raceId - 2]) if (id >= 0) await botClaims(bots, id);
+  if (bots.length) await botClaims(bots, raceId);
+  return raceId;
+}
+
+/** Close settled races whose tickets are all claimed, returning their rent to the keeper. */
+async function closeRaces(t: TrackInfo, ids: number[]): Promise<number[]> {
+  const left: number[] = [];
+  for (const id of ids) {
+    const race = racePda(id);
+    try {
+      const r = await base.account.race.fetchNullable(race);
+      if (!r) continue;
+      if (r.claims < r.tickets) { left.push(id); continue; }
+      await base.methods.closeRace().accountsPartial({
+        admin: keeper.publicKey, config: configPda(), treasury: keeper.publicKey, race, vault: vaultPda(race),
+      }).rpc();
+      log(`  [${t.name}] race #${id} closed, rent reclaimed`);
+    } catch (e) {
+      log(`  [${t.name}] close #${id}:`, String((e as Error)?.message ?? e).split("\n")[0].slice(0, 120));
+      left.push(id);
+    }
+  }
+  return left;
 }
 
 /** A race that failed mid-way: return it to Solana as Cancelled so every ticket refunds. */
@@ -270,25 +329,45 @@ async function recover(raceId: number) {
   log(`  race #${raceId} aborted and returned to Solana (refunds open)`, erTx(sig));
 }
 
+async function trackLoop(t: TrackInfo, bots: Keypair[], delayMs: number) {
+  await sleep(delayMs);
+  const done: number[] = []; // settled races, oldest first, waiting to be closed
+  let closedNote = false;
+  for (let n = 0; RACES === 0 || n < RACES; n++) {
+    const age = await feedAge(t).catch(() => Infinity);
+    if (age > 20) {
+      if (!closedNote) log(`[${t.name}] feeds stale (${Number.isFinite(age) ? Math.round(age) + " s" : "unreadable"}); ${t.marketHours ? "market closed, " : ""}waiting`);
+      closedNote = true; n--; await sleep(60_000); continue;
+    }
+    closedNote = false;
+    let before = -1;
+    try { const tr = await base.account.track.fetch(trackPda(t.id)); before = toNum(tr.raceCount); }
+    catch (e) { log(`[${t.name}] rpc error, retrying in 10 s:`, String((e as Error)?.message ?? e).split("\n")[0]); await sleep(10000); n--; continue; }
+    try { done.push(await runRace(t, bots)); } catch (e) {
+      log(`[${t.name}] race failed:`, String((e as Error)?.message ?? e).split("\n")[0]);
+      try {
+        const tr = await base.account.track.fetch(trackPda(t.id));
+        if (toNum(tr.raceCount) > before) { const id = toNum(tr.lastRaceId); await recover(id); done.push(id); }
+      } catch (e2) { log(`[${t.name}] recovery failed:`, e2); }
+    }
+    // Keep the last two races readable for the app's "last race" panel; close older ones.
+    if (done.length > 2) done.splice(0, done.length - 2, ...(await closeRaces(t, done.slice(0, done.length - 2))));
+    if (arg("once")) break;
+    await sleep(5000);
+  }
+}
+
 async function main() {
   log(`keeper ${keeper.publicKey.toBase58()} · program ${PROGRAM_ID.toBase58()}`);
   log(`balance ${fmtSol(await baseConn.getBalance(keeper.publicKey))} SOL`);
   await ensureConfig();
+  await ensureTracks();
   const bots = loadBots(BOTS);
   if (bots.length) await fundBots(bots);
-  for (let n = 0; RACES === 0 || n < RACES; n++) {
-    let id = -1;
-    try { id = toNum((await base.account.config.fetch(configPda())).nextRaceId); } catch (e) { log("rpc error, retrying in 10 s:", String((e as Error)?.message ?? e).split("\n")[0]); await sleep(10000); n--; continue; }
-    try { await runRace(bots); } catch (e) {
-      log("race failed:", String((e as Error)?.message ?? e).split("\n")[0]);
-      try {
-        const latest = toNum((await base.account.config.fetch(configPda())).nextRaceId) - 1;
-        if (latest >= id) await recover(latest);
-      } catch (e2) { log("recovery failed:", e2); }
-    }
-    if (arg("once")) break;
-    await sleep(5000);
-  }
+  setInterval(() => { if (bots.length) fundBots(bots).catch((e) => log("fund bots:", String(e).slice(0, 100))); }, 10 * 60_000);
+  log(`running tracks: ${ACTIVE.map((t) => t.name).join(", ")}`);
+  // Stagger the tracks so their phases (and RPC load) don't all line up.
+  await Promise.all(ACTIVE.map((t, i) => trackLoop(t, bots, i * 25_000)));
 }
 
 process.on("unhandledRejection", (e) => log("unhandled (ignored):", String((e as Error)?.message ?? e).split("\n")[0]));

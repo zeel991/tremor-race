@@ -25,6 +25,23 @@ pub struct Config {
     pub bump: u8,
 }
 
+/// A basket of runners (crypto majors, memes, stocks...). Each track runs its own races.
+#[account]
+#[derive(InitSpace)]
+pub struct Track {
+    pub track_id: u8,
+    /// Display name, zero padded.
+    pub name: [u8; 16],
+    pub num_horses: u8,
+    pub horses: [Horse; NUM_HORSES],
+    /// Latest race opened on this track and the one before it (valid once has_race / race_count > 1).
+    pub last_race_id: u64,
+    pub prev_race_id: u64,
+    pub race_count: u64,
+    pub paused: bool,
+    pub bump: u8,
+}
+
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, InitSpace, Debug)]
 pub enum RaceStatus {
     /// On base: accepting bets until `bet_close_ts`, then delegated to the ER.
@@ -64,6 +81,11 @@ pub struct Race {
     pub last_tick_ts: i64,
     pub fee_taken: bool,
     pub paid_out: u64,
+    /// Track this race ran on, and how many of `horses` are real runners.
+    pub track_id: u8,
+    pub num_horses: u8,
+    /// Tickets claimed (and closed) so far; the race can be closed once this equals `tickets`.
+    pub claims: u32,
 }
 
 #[account]

@@ -34,6 +34,28 @@ pub struct ConfigParams {
     pub horses: [Horse; NUM_HORSES],
 }
 
+#[derive(AnchorSerialize, AnchorDeserialize, Clone)]
+pub struct TrackParams {
+    pub name: [u8; 16],
+    pub num_horses: u8,
+    /// Slots at index >= num_horses are ignored (pass Pubkey::default()).
+    pub horses: [Horse; NUM_HORSES],
+    pub paused: bool,
+}
+
+impl TrackParams {
+    fn validate(&self) -> Result<()> {
+        require!(
+            self.num_horses >= MIN_HORSES && (self.num_horses as usize) <= NUM_HORSES,
+            DerbyError::InvalidConfig
+        );
+        for h in self.horses[..self.num_horses as usize].iter() {
+            require!(h.feed != Pubkey::default(), DerbyError::InvalidConfig);
+        }
+        Ok(())
+    }
+}
+
 impl ConfigParams {
     fn validate(&self) -> Result<()> {
         require!(self.fee_bps <= MAX_FEE_BPS, DerbyError::InvalidConfig);
@@ -74,10 +96,30 @@ pub mod token_derby {
         Ok(())
     }
 
-    /// Opens a new race for betting. Anyone (normally the keeper) may call it.
+    /// Creates a basket of runners. Races on it copy its runners at creation.
+    pub fn init_track(ctx: Context<InitTrack>, track_id: u8, params: TrackParams) -> Result<()> {
+        require!(track_id < MAX_TRACKS, DerbyError::InvalidConfig);
+        params.validate()?;
+        let t = &mut ctx.accounts.track;
+        t.track_id = track_id;
+        t.bump = ctx.bumps.track;
+        apply_track(t, &params);
+        Ok(())
+    }
+
+    pub fn update_track(ctx: Context<UpdateTrack>, params: TrackParams) -> Result<()> {
+        params.validate()?;
+        apply_track(&mut ctx.accounts.track, &params);
+        Ok(())
+    }
+
+    /// Opens a new race on a track. Anyone (normally the keeper) may call it.
+    /// Race ids stay global so every race PDA, vault and ticket keeps its existing seeds.
     pub fn create_race(ctx: Context<CreateRace>) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
         let config = &mut ctx.accounts.config;
+        let track = &mut ctx.accounts.track;
+        require!(!track.paused, DerbyError::TrackPaused);
         let race = &mut ctx.accounts.race;
         race.race_id = config.next_race_id;
         race.bump = ctx.bumps.race;
@@ -87,7 +129,15 @@ pub mod token_derby {
         race.race_secs = config.race_secs;
         race.max_age_s = config.max_age_s;
         race.fee_bps = config.fee_bps;
-        race.horses = config.horses;
+        race.horses = track.horses;
+        race.track_id = track.track_id;
+        race.num_horses = track.num_horses;
+        race.claims = 0;
+        if track.race_count > 0 {
+            track.prev_race_id = track.last_race_id;
+        }
+        track.last_race_id = race.race_id;
+        track.race_count = track.race_count.checked_add(1).ok_or(DerbyError::MathOverflow)?;
         config.next_race_id = config.next_race_id.checked_add(1).ok_or(DerbyError::MathOverflow)?;
 
         let vault = &mut ctx.accounts.vault;
@@ -101,7 +151,7 @@ pub mod token_derby {
     pub fn place_bet(ctx: Context<PlaceBet>, horse: u8, amount: u64) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
         let race = &mut ctx.accounts.race;
-        require!((horse as usize) < NUM_HORSES, DerbyError::BadHorse);
+        require!(horse < race.num_horses, DerbyError::BadHorse);
         require!(race.status == RaceStatus::Betting, DerbyError::BettingClosed);
         require!(now < race.bet_close_ts, DerbyError::BettingClosed);
         require!(amount >= ctx.accounts.config.min_bet, DerbyError::BetTooSmall);
@@ -195,7 +245,7 @@ pub mod token_derby {
             require!(race.status == RaceStatus::Running, DerbyError::WrongStatus);
             require!(clock.unix_timestamp >= race.end_ts, DerbyError::RaceNotOver);
             update_positions(race, ctx.remaining_accounts, &clock)?;
-            race.winner_mask = scoring::winner_mask(&race.change_ppm);
+            race.winner_mask = scoring::winner_mask(&race.change_ppm, race.num_horses as usize);
             race.status = RaceStatus::Finished;
             emit!(RaceFinished {
                 race_id: race.race_id,
@@ -266,7 +316,27 @@ pub mod token_derby {
             )?;
             race.paid_out = race.paid_out.checked_add(payout).ok_or(DerbyError::MathOverflow)?;
         }
+        race.claims = race.claims.saturating_add(1);
         emit!(Claimed { race_id: race.race_id, player: ticket.player, horse: ticket.horse, payout });
+        Ok(())
+    }
+
+    /// Reclaims a settled race once every ticket is claimed. The race rent returns to the
+    /// admin; whatever is left in the vault (the fee, rounding dust) goes to the treasury.
+    pub fn close_race(ctx: Context<CloseRace>) -> Result<()> {
+        let race = &ctx.accounts.race;
+        require!(
+            matches!(race.status, RaceStatus::Finished | RaceStatus::Cancelled),
+            DerbyError::WrongStatus
+        );
+        require!(race.claims >= race.tickets, DerbyError::UnclaimedTickets);
+        let vault = ctx.accounts.vault.to_account_info();
+        let treasury = ctx.accounts.treasury.to_account_info();
+        let all = vault.lamports();
+        **vault.try_borrow_mut_lamports()? = 0;
+        **treasury.try_borrow_mut_lamports()? += all;
+        vault.assign(&anchor_lang::system_program::ID);
+        vault.resize(0)?;
         Ok(())
     }
 
@@ -300,10 +370,19 @@ fn apply_params(c: &mut Config, p: &ConfigParams) {
     c.horses = p.horses;
 }
 
+fn apply_track(t: &mut Track, p: &TrackParams) {
+    t.name = p.name;
+    t.num_horses = p.num_horses;
+    t.horses = p.horses;
+    t.paused = p.paused;
+}
+
+/// Prices for the race's real runners; unused slots stay 0.
 fn read_all(race: &Race, feeds: &[AccountInfo], clock: &Clock) -> Result<[i64; NUM_HORSES]> {
-    require!(feeds.len() >= NUM_HORSES, DerbyError::MissingFeeds);
+    let n = race.num_horses as usize;
+    require!(feeds.len() >= n, DerbyError::MissingFeeds);
     let mut out = [0i64; NUM_HORSES];
-    for i in 0..NUM_HORSES {
+    for i in 0..n {
         out[i] = oracle::read_price(&feeds[i], &race.horses[i].feed, clock, race.max_age_s)?;
     }
     Ok(out)
@@ -311,7 +390,7 @@ fn read_all(race: &Race, feeds: &[AccountInfo], clock: &Clock) -> Result<[i64; N
 
 fn update_positions(race: &mut Race, feeds: &[AccountInfo], clock: &Clock) -> Result<()> {
     let prices = read_all(race, feeds, clock)?;
-    for i in 0..NUM_HORSES {
+    for i in 0..race.num_horses as usize {
         race.last_price[i] = prices[i];
         race.change_ppm[i] =
             scoring::change_ppm(race.start_price[i], prices[i]).ok_or(DerbyError::MathOverflow)?;
@@ -362,11 +441,50 @@ pub struct UpdateConfig<'info> {
 }
 
 #[derive(Accounts)]
+#[instruction(track_id: u8)]
+pub struct InitTrack<'info> {
+    #[account(mut)]
+    pub admin: Signer<'info>,
+    #[account(seeds = [CONFIG_SEED], bump = config.bump, has_one = admin @ DerbyError::Unauthorized)]
+    pub config: Account<'info, Config>,
+    #[account(init, payer = admin, space = 8 + Track::INIT_SPACE, seeds = [TRACK_SEED, &[track_id]], bump)]
+    pub track: Account<'info, Track>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct UpdateTrack<'info> {
+    pub admin: Signer<'info>,
+    #[account(seeds = [CONFIG_SEED], bump = config.bump, has_one = admin @ DerbyError::Unauthorized)]
+    pub config: Account<'info, Config>,
+    #[account(mut, seeds = [TRACK_SEED, &[track.track_id]], bump = track.bump)]
+    pub track: Account<'info, Track>,
+}
+
+#[derive(Accounts)]
+pub struct CloseRace<'info> {
+    #[account(mut)]
+    pub admin: Signer<'info>,
+    #[account(seeds = [CONFIG_SEED], bump = config.bump, has_one = admin @ DerbyError::Unauthorized, has_one = treasury @ DerbyError::Unauthorized)]
+    pub config: Account<'info, Config>,
+    /// CHECK: must equal config.treasury (has_one above); only receives lamports.
+    #[account(mut)]
+    pub treasury: UncheckedAccount<'info>,
+    #[account(mut, close = admin, seeds = [RACE_SEED, &race.race_id.to_le_bytes()], bump = race.bump)]
+    pub race: Box<Account<'info, Race>>,
+    /// CHECK: the race's vault PDA (seeds checked); emptied and handed back to the system program.
+    #[account(mut, seeds = [VAULT_SEED, race.key().as_ref()], bump)]
+    pub vault: UncheckedAccount<'info>,
+}
+
+#[derive(Accounts)]
 pub struct CreateRace<'info> {
     #[account(mut)]
     pub payer: Signer<'info>,
     #[account(mut, seeds = [CONFIG_SEED], bump = config.bump)]
     pub config: Account<'info, Config>,
+    #[account(mut, seeds = [TRACK_SEED, &[track.track_id]], bump = track.bump)]
+    pub track: Account<'info, Track>,
     #[account(
         init,
         payer = payer,
