@@ -198,17 +198,31 @@ async function runRace(t: TrackInfo, bots: Keypair[]) {
     }).rpc();
   });
   const race = racePda(raceId);
-  let r = await base.account.race.fetch(race);
+  const r = await base.account.race.fetch(race);
   const closeTs = toNum(r.betCloseTs);
   log(`🏇 ${tag} race #${raceId} open for betting until ${new Date(closeTs * 1000).toISOString().slice(11, 19)}`, baseTx(sigCreate));
 
   if (bots.length) await botBets(t, bots, raceId, closeTs);
-  while (now() < closeTs + 1) await sleep(500);
+  return drive(t, raceId, sigCreate, bots);
+}
 
+/** Run a race from whatever state it is in to settled. Used for new races and for adopting one after a restart. */
+async function drive(t: TrackInfo, raceId: number, sigCreate = "", bots: Keypair[] = []) {
+  const feeds = feedsOf(t);
+  const LINEUP = t.runners;
+  const tag = `[${t.name}]`;
+  const race = racePda(raceId);
+  const onBase = (await baseConn.getAccountInfo(race))?.owner.equals(PROGRAM_ID) ?? false;
+  let r = onBase ? await base.account.race.fetch(race) : await er.account.race.fetch(race);
+  const closeTs = toNum(r.betCloseTs);
+  let sigDel = "", sigStart = "";
+
+  if (onBase) {
+  while (now() < closeTs + 1) await sleep(500);
   r = await base.account.race.fetch(race);
   log(`  ${tag} betting closed: ${r.tickets} tickets, pot ${fmtSol(toNum(r.totalPool))} SOL`);
 
-  const sigDel = await retry("delegate_race", () =>
+  sigDel = await retry("delegate_race", () =>
     base.methods.delegateRace(new BN(raceId))
       .accountsPartial({ payer: keeper.publicKey, race })
       .remainingAccounts([{ pubkey: ER_VALIDATOR, isSigner: false, isWritable: false }])
@@ -223,10 +237,14 @@ async function runRace(t: TrackInfo, bots: Keypair[]) {
   }
   const ds = await delegationStatus(race).catch(() => ({ isDelegated: false }));
   log(`  ${tag} router delegation status:`, JSON.stringify(ds));
+  }
 
-  const sigStart = await retry("start_race", () =>
-    er.methods.startRace().accountsPartial({ caller: keeper.publicKey, race }).remainingAccounts(feeds).rpc());
   r = await er.account.race.fetch(race);
+  if (statusName(r.status) === "betting") {
+    sigStart = await retry("start_race", () =>
+      er.methods.startRace().accountsPartial({ caller: keeper.publicKey, race }).remainingAccounts(feeds).rpc());
+    r = await er.account.race.fetch(race);
+  }
   const endTs = toNum(r.endTs);
   log(`  ${tag} 🔔 and they're off!`, erTx(sigStart));
 
@@ -248,8 +266,12 @@ async function runRace(t: TrackInfo, bots: Keypair[]) {
     await sleep(Math.max(0, 1000 - (Date.now() - t0)));
   }
 
-  const sigFinish = await retry("finish_race", () =>
-    er.methods.finishRace().accountsPartial({ payer: keeper.publicKey, race }).remainingAccounts(feeds).rpc(), 30, 1000);
+  // another keeper instance (during a redeploy overlap) may already have finished it
+  const sigFinish = await retry("finish_race", async () => {
+    const st = await er.account.race.fetch(race).then((x) => statusName(x.status)).catch(() => "gone");
+    if (st !== "running") return "already-finished";
+    return er.methods.finishRace().accountsPartial({ payer: keeper.publicKey, race }).remainingAccounts(feeds).rpc();
+  }, 30, 1000);
   log(`  ${tag} 📸 photo finish after ${ticks} ticks`, erTx(sigFinish));
 
   // Wait for the commit+undelegate to land on base.
@@ -333,9 +355,38 @@ async function recover(raceId: number) {
   log(`  race #${raceId} aborted and returned to Solana (refunds open)`, erTx(sig));
 }
 
+/**
+ * After a restart (every Render deploy), the race that was in flight on this track has no driver.
+ * Still running and before its end: drive it to the finish as normal. Past its end: abort it after
+ * the program's timeout so every ticket refunds (finishing late would score it on post-bell prices).
+ */
+async function adopt(t: TrackInfo, bots: Keypair[]): Promise<number | null> {
+  const tr = await base.account.track.fetch(trackPda(t.id));
+  if (toNum(tr.raceCount) === 0) return null;
+  const id = toNum(tr.lastRaceId), race = racePda(id);
+  const info = await baseConn.getAccountInfo(race);
+  if (!info) return null;
+  const onBase = info.owner.equals(PROGRAM_ID);
+  const r = onBase ? await base.account.race.fetch(race) : await er.account.race.fetch(race);
+  const st = statusName(r.status);
+  if (onBase && (st === "finished" || st === "cancelled")) return null;
+  const endTs = toNum(r.endTs);
+  const live = onBase ? st === "betting" : st === "betting" || (st === "running" && now() < endTs - 2);
+  if (live) {
+    log(`[${t.name}] adopting race #${id} (${onBase ? "on Solana" : "on the ER"}, ${st}) after restart`);
+    await drive(t, id, "", bots);
+  } else {
+    log(`[${t.name}] race #${id} was left ${st} by a restart; refunding it in the background`);
+    void recover(id).catch((e) => log(`[${t.name}] recovery of #${id} failed:`, String(e).slice(0, 120)));
+  }
+  return id;
+}
+
 async function trackLoop(t: TrackInfo, bots: Keypair[], delayMs: number) {
   await sleep(delayMs);
   const done: number[] = []; // settled races, oldest first, waiting to be closed
+  try { const id = await adopt(t, bots); if (id !== null) done.push(id); }
+  catch (e) { log(`[${t.name}] adopt failed:`, String((e as Error)?.message ?? e).split("\n")[0].slice(0, 140)); }
   let closedNote = false;
   for (let n = 0; RACES === 0 || n < RACES; n++) {
     const age = await feedAge(t).catch(() => Infinity);
