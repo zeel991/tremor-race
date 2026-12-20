@@ -5,7 +5,7 @@ import {
   LINEUP, NUM_HORSES, PROGRAM_ID, LAMPORTS, ER_RPC, fmtSol, oddsFor, feedToNumber, ticketOutcome,
 } from "../../client/derby";
 import { usePlayer } from "./Root";
-import { useDerby, type RaceView, type HistoryPoint, type TicketView } from "./useDerby";
+import { useDerby, type RaceView, type HistoryPoint, type PricePoint, type TicketView } from "./useDerby";
 import { sfx, setSound, soundOn } from "./sound";
 
 const pct = (ppm: number, dp = 3) => `${ppm >= 0 ? "+" : ""}${(ppm / 1e4).toFixed(dp)}%`;
@@ -183,7 +183,10 @@ function Paddock({ d, phase, now, canBet, notify }: {
 }) {
   const [amount, setAmount] = useState(0.05);
   const [busy, setBusy] = useState<number | null>(null);
+  const [windowS, setWindowS] = useState(300);
+  const [focus, setFocus] = useState<number | null>(null);
   const race = d.race;
+  const form = useMemo(() => formWindow(d.prices, windowS), [d.prices, windowS]);
   const maxOdds = useMemo(() => {
     if (!race) return null;
     let best = -1, idx = -1;
@@ -202,6 +205,7 @@ function Paddock({ d, phase, now, canBet, notify }: {
           ))}
         </div>
       </div>
+      <FormChart form={form} windowS={windowS} setWindowS={setWindowS} focus={focus} setFocus={setFocus} />
       <div className="cards">
         {LINEUP.map((h, i) => {
           const f = d.feeds[i];
@@ -209,10 +213,12 @@ function Paddock({ d, phase, now, canBet, notify }: {
           const odds = race ? oddsFor(race.pools, i, race.feeBps) : null;
           const share = race && race.totalPool > 0n ? Number((pool * 1000n) / race.totalPool) / 10 : 0;
           return (
-            <div key={h.symbol} className="card" style={{ ["--c" as string]: h.color }}>
+            <div key={h.symbol} className={`card ${focus === i ? "focus" : ""}`} style={{ ["--c" as string]: h.color }}
+              onMouseEnter={() => setFocus(i)} onMouseLeave={() => setFocus(null)}>
               <div className="silks">{h.silks}</div>
               <div className="name">{h.symbol}</div>
               <div className="price">{f ? `$${fmtPrice(feedToNumber(f, h.decimals))}` : "…"}</div>
+              <Spark form={form} i={i} color={h.color} />
               <div className="pool">{fmtSol(pool)} SOL · {share.toFixed(0)}%</div>
               <div className="odds">{odds ? `${odds.toFixed(2)}×` : "no bets yet"}</div>
               {i === maxOdds && odds && <div className="badge">longshot</div>}
@@ -337,6 +343,104 @@ function Standings({ race, ppm, finished }: { race: RaceView; ppm: number[]; fin
           <span className="muted">{oddsFor(race.pools, i, race.feeBps)?.toFixed(2) ?? "—"}×</span>
         </div>
       ))}
+    </div>
+  );
+}
+
+// ---------- form charts (price history recorded from the onchain oracle) ----------
+
+interface Form { t0: number; t1: number; series: { t: number; pct: number }[][]; change: (number | null)[]; span: number }
+
+/** % change of each horse from its first sample inside the window. */
+function formWindow(prices: PricePoint[], windowS: number): Form {
+  const t1 = Math.floor(Date.now() / 1000), t0 = t1 - windowS;
+  const pts = prices.filter((x) => x.t >= t0);
+  const series = LINEUP.map((_, i) => {
+    const first = pts.find((x) => x.p[i] != null)?.p[i];
+    if (!first) return [];
+    return pts.filter((x) => x.p[i] != null).map((x) => ({ t: x.t, pct: ((x.p[i]! - first) / first) * 100 }));
+  });
+  const change = series.map((s) => (s.length > 1 ? s[s.length - 1].pct : null));
+  const span = pts.length ? pts[pts.length - 1].t - pts[0].t : 0;
+  return { t0, t1, series, change, span };
+}
+
+/** SVG path that breaks the line across gaps (e.g. while the page was closed). */
+function formPath(s: { t: number; pct: number }[], t0: number, t1: number, lo: number, hi: number, W: number, H: number) {
+  let d = "", prev = -Infinity;
+  for (const p of s) {
+    const x = ((p.t - t0) / Math.max(1, t1 - t0)) * W, y = H - ((p.pct - lo) / (hi - lo)) * H;
+    d += `${p.t - prev > 10 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)} `;
+    prev = p.t;
+  }
+  return d;
+}
+
+const pctLabel = (x: number | null) => (x == null ? "—" : `${x >= 0 ? "+" : ""}${x.toFixed(3)}%`);
+const WINDOWS: [number, string][] = [[60, "1m"], [300, "5m"], [900, "15m"], [1800, "30m"]];
+
+function FormChart({ form, windowS, setWindowS, focus, setFocus }: {
+  form: Form; windowS: number; setWindowS: (n: number) => void; focus: number | null; setFocus: (n: number | null) => void;
+}) {
+  const W = 800, H = 160;
+  const all = form.series.flat().map((p) => p.pct);
+  const lo = Math.min(0, ...all), hi = Math.max(0, ...all, lo + 0.001);
+  const pad = (hi - lo) * 0.08;
+  const a = lo - pad, b = hi + pad;
+  const zeroY = H - ((0 - a) / (b - a)) * H;
+  const order = LINEUP.map((_, i) => i).sort((x, y) => (form.change[y] ?? -1e9) - (form.change[x] ?? -1e9));
+  const empty = all.length < 2;
+  return (
+    <div className="form">
+      <div className="form-top">
+        <h4>Form guide · % move over the last {WINDOWS.find(([w]) => w === windowS)?.[1]}</h4>
+        <div className="amounts">
+          {WINDOWS.map(([w, l]) => (
+            <button key={w} className={`chip ${windowS === w ? "on" : ""}`} onClick={() => setWindowS(w)}>{l}</button>
+          ))}
+        </div>
+      </div>
+      <div className="form-body">
+        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
+          <line x1="0" x2={W} y1={zeroY} y2={zeroY} className="zero" />
+          {LINEUP.map((h, i) => (
+            <path key={h.symbol} d={formPath(form.series[i], form.t0, form.t1, a, b, W, H)} fill="none" stroke={h.color}
+              strokeWidth={focus === i ? 3 : 1.6} opacity={focus === null || focus === i ? 1 : 0.18} vectorEffect="non-scaling-stroke" />
+          ))}
+        </svg>
+        <ol className="form-legend">
+          {order.map((i) => (
+            <li key={i} onMouseEnter={() => setFocus(i)} onMouseLeave={() => setFocus(null)} className={focus === i ? "on" : ""}>
+              <span style={{ color: LINEUP[i].color }}>{LINEUP[i].silks} {LINEUP[i].symbol}</span>
+              <span className={(form.change[i] ?? 0) >= 0 ? "up" : "down"}>{pctLabel(form.change[i])}</span>
+            </li>
+          ))}
+        </ol>
+      </div>
+      <p className="muted small">
+        {empty ? "Recording prices from the oracle… " : ""}
+        Sampled once a second from the same MagicBlock oracle feeds the race reads
+        {form.span < windowS - 5 ? ` · ${Math.floor(form.span / 60)}m ${form.span % 60}s of history so far, kept in this browser` : ""}.
+        Past form doesn't predict the next 60 seconds.
+      </p>
+    </div>
+  );
+}
+
+function Spark({ form, i, color }: { form: Form; i: number; color: string }) {
+  const W = 120, H = 34;
+  const s = form.series[i];
+  const vals = s.map((p) => p.pct);
+  const lo = Math.min(0, ...vals), hi = Math.max(0, ...vals, lo + 0.0005);
+  const zy = H - ((0 - lo) / (hi - lo)) * H;
+  const ch = form.change[i];
+  return (
+    <div className="spark">
+      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
+        <line x1="0" x2={W} y1={zy} y2={zy} className="zero" />
+        <path d={formPath(s, form.t0, form.t1, lo, hi, W, H)} fill="none" stroke={color} strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
+      </svg>
+      <span className={(ch ?? 0) >= 0 ? "up" : "down"}>{pctLabel(ch)}</span>
     </div>
   );
 }

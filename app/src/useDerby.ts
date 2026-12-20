@@ -29,6 +29,18 @@ export interface RaceView {
 
 export interface TicketView { raceId: number; horse: number; amount: bigint; race: RaceView | null }
 export interface HistoryPoint { t: number; ppm: number[] }
+/** One oracle sample per second: unix seconds + a price per horse (null if the feed was missing). */
+export interface PricePoint { t: number; p: (number | null)[] }
+
+const PRICE_KEY = "token-derby-prices";
+const PRICE_WINDOW_S = 30 * 60; // keep the last 30 minutes of form
+function loadPrices(): PricePoint[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PRICE_KEY) ?? "[]") as PricePoint[];
+    const cutoff = Date.now() / 1000 - PRICE_WINDOW_S;
+    return raw.filter((x) => x.t >= cutoff && Array.isArray(x.p) && x.p.length === NUM_HORSES);
+  } catch { return []; }
+}
 
 const base = new Connection(BASE_RPC, "confirmed");
 const er = new Connection(ER_RPC, "confirmed");
@@ -76,6 +88,8 @@ export function useDerby(player: Player | null) {
   const [balance, setBalance] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [history, setHistory] = useState<HistoryPoint[]>([]);
+  const [prices, setPrices] = useState<PricePoint[]>(loadPrices);
+  const lastSample = useRef(0);
   const historyRace = useRef<number | null>(null);
   const raceRef = useRef<RaceView | null>(null);
   raceRef.current = race;
@@ -122,7 +136,19 @@ export function useDerby(player: Player | null) {
     const loop = async () => {
       try {
         const infos = await er.getMultipleAccountsInfo(LINEUP.map((h) => h.feed));
-        if (live) setFeeds(infos.map((i) => (i ? decodeFeed(i.data) : null)));
+        if (!live) return;
+        const decoded = infos.map((i) => (i ? decodeFeed(i.data) : null));
+        setFeeds(decoded);
+        const t = Math.floor(Date.now() / 1000);
+        if (t > lastSample.current && decoded.some(Boolean)) {
+          lastSample.current = t;
+          const point = { t, p: decoded.map((f, k) => (f ? Number(f.price) / 10 ** LINEUP[k].decimals : null)) };
+          setPrices((prev) => {
+            const next = [...prev, point].filter((x) => x.t >= t - PRICE_WINDOW_S);
+            if (t % 5 === 0) try { localStorage.setItem(PRICE_KEY, JSON.stringify(next)); } catch { /* storage full */ }
+            return next;
+          });
+        }
       } catch (e) { console.warn(e); }
       if (live) timer = setTimeout(loop, raceRef.current?.status === "running" ? 250 : 1000);
     };
@@ -194,5 +220,5 @@ export function useDerby(player: Player | null) {
     return sig;
   }, [player, refreshPlayer]);
 
-  return { latestId, race, lastRace, feeds, livePpm, history, tickets, balance, error, placeBet, claim, refreshPlayer, base };
+  return { latestId, race, lastRace, feeds, prices, livePpm, history, tickets, balance, error, placeBet, claim, refreshPlayer, base };
 }
