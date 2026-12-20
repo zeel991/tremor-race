@@ -1,9 +1,21 @@
-# 🏇 Token Derby
+# Tremor: race the market, live
 
-**A horse race where the horses are tokens and their speed is the live price.**
-Built for MagicBlock **Solana Blitz v11** ("Play the Market: Entertainment Finance").
+**Tokens race for sixty seconds. Each runner's speed is its live price move. Back one with SOL and the biggest move takes the pot.**
 
-Six horses (SOL, BTC, ETH, BONK, WIF, JUP) race for 60 seconds. Each horse's position is its % price move since the starting gun, read onchain from MagicBlock's real-time oracle (Pyth Lazer feeds). Players back horses with SOL, and backers of the winner split the pot pari-mutuel style.
+**Play it:** [tremor.in](https://tremor.in) (Solana devnet). Built for MagicBlock **Solana Blitz v11** ("Play the Market: Entertainment Finance").
+
+Every race is shown as a floodlit 3D TV broadcast: the horses load into the stalls, break at the gun and race down the straight with a camera director cutting between tracking, rail, helicopter and head-on shots. A slow-motion replay and a photo-finish print settle close races. Behind the broadcast, the race itself is onchain. Every horse's position is its % price move since the gun, read every second from MagicBlock's real-time oracle (Pyth Lazer feeds) inside an Ephemeral Rollup. Winners split the pot pari-mutuel style.
+
+**Four tracks, racing back to back:**
+
+| Track | Runners |
+|---|---|
+| Majors | BTC, ETH, SOL, XRP, SUI, HYPE |
+| Memes | BONK, WIF, PEPE, DOGE, FART, PENGU |
+| Solana | SOL, JUP, JTO, RAY, PYTH, DRIFT |
+| Wall St | AAPL, NVDA, TSLA, GOLD, SILVER (market hours only) |
+
+Sign in with email, Google or X (Privy creates an embedded Solana wallet), connect Phantom or Backpack, or use a one-click demo wallet.
 
 | | |
 |---|---|
@@ -47,7 +59,9 @@ programs/token-derby/   Anchor program (Rust)
 client/derby.ts         shared TS: addresses, PDAs, feed decoding, odds/payout math
 keeper/index.ts         race runner (create → delegate → start → tick → finish → sweep), demo bots
 keeper/test-recovery.ts devnet test of cancel_race / abort_race refunds
-app/                    React + Vite web app (paddock, live track, photo finish, tickets)
+app/                    React + Vite web app (paddock, tickets, form guide)
+  src/Race3D.tsx        three.js race broadcast: stalls, camera director, slow-mo replay, photo print
+  src/RaceFlat.tsx      2D fallback when WebGL is unavailable
 spec.md                 design spec
 ```
 
@@ -80,7 +94,7 @@ Redeploying under your own program id: `solana-keygen new -o target/deploy/token
 - `anchor-lang 1.2.0`
 - `ephemeral-rollups-sdk 0.18.2` (feature `anchor`); 0.18.x supports the 2.x validators every public ER runs
 - `pyth-solana-receiver-sdk 2.0.0`; used only for the `PriceUpdateV2` layout, decoded with `try_deserialize_unchecked` after key and owner checks
-- Client: `@coral-xyz/anchor 0.32.1`, `@solana/web3.js 1.98.4`, `@solana/wallet-adapter-react`, React 18, Vite 6
+- Client: `@coral-xyz/anchor 0.32.1`, `@solana/web3.js 1.98.4`, `@solana/wallet-adapter-react`, Privy, React 18, Vite 6, `three` 0.187
 
 Built with the official [MagicBlock dev skill](https://github.com/magicblock-labs/magicblock-dev-skill) and [Solana dev skill](https://github.com/solana-foundation/solana-dev-skill).
 
@@ -90,3 +104,7 @@ Built with the official [MagicBlock dev skill](https://github.com/magicblock-lab
 - **No onchain replay:** the replay chart in the UI is recorded client-side. The 120-row onchain history from the spec was dropped because decoding it overflowed the SBF 4 KB stack.
 - **Small moves:** 60-second moves are often only a few basis points. Scoring is in ppm, ties are handled, and the track auto-zooms to the spread.
 - **Devnet only.** There is no USDC/eSPL, Hydra crank or session keys yet; these are the stretch goals in `spec.md`.
+
+## Credits
+
+- Horse model: ["Horse" by MAXDESIGN-3D](https://sketchfab.com/3d-models/horse-6d0f9c1ce82f41048a282b6c47a50684), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Used unmodified apart from runtime coat tinting; the stalls, riders, tack, track and grandstand are built in code.
