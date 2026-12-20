@@ -38,6 +38,7 @@ function noise(dur: number, gain = 0.08) {
 }
 
 export const sfx = {
+  gate: () => { noise(0.35, 0.2); tone(70, 0.3, "square", 0.08); },
   bell: () => { [0, 0.25, 0.5].forEach((w) => tone(1320, 0.35, "triangle", 0.2, w)); },
   leadChange: () => { tone(660, 0.12, "square", 0.06); tone(880, 0.15, "square", 0.06, 0.1); },
   roar: () => noise(1.6, 0.12),

@@ -14,7 +14,7 @@ import { sfx, setSound, soundOn } from "./sound";
 import {
   A, Wordmark, Glyph, Odometer, Seismo, Spark, formWindow, fmtPrice, fmtClock, pctLabel, phaseOf, seriesPath, useNow, type Phase,
 } from "./ui";
-import { RaceCanvas } from "./RaceCanvas";
+import { RaceCanvas, PHOTO_HOLD } from "./RaceCanvas";
 import "./app.css";
 
 const pct = (ppm: number, dp = 4) => `${ppm >= 0 ? "+" : ""}${(ppm / 1e4).toFixed(dp)}%`;
@@ -43,7 +43,7 @@ export function App() {
   const prevPhase = useRef<Phase>("loading");
   useEffect(() => {
     if (prevPhase.current !== phase) {
-      if (phase === "running") sfx.bell();
+      if (phase === "running") { sfx.gate(); sfx.bell(); }
       if (phase === "finished") { sfx.roar(); sfx.win(); }
       prevPhase.current = phase;
     }
@@ -61,6 +61,8 @@ export function App() {
   }, [d.race, d.livePpm, d.history, phase, now]);
 
   const racing = phase === "running" || phase === "finished" || phase === "cancelled";
+  // the track is on screen from the moment the field loads into the stalls
+  const onTrack = racing || phase === "gates";
   // A market-hours track whose feeds have gone quiet, with no race in play
   const stalest = d.feeds.reduce((m, f) => Math.max(m, f ? now - f.publishTime : Infinity), 0);
   const marketClosed = !!TRACK.marketHours && d.feeds.some(Boolean) && stalest > 120 && phase !== "running" && phase !== "betting" && phase !== "gates";
@@ -95,7 +97,7 @@ export function App() {
         <section className="stage">
           <StageHead race={d.race} phase={phase} now={now} />
           <AnimatePresence mode="wait">
-            {racing && d.race ? (
+            {onTrack && d.race ? (
               <motion.div key={`race-${d.race.id}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.4 }}>
                 <RaceStage race={d.race} ppm={phase === "finished" ? d.race.changePpm : racePpm} history={d.history} phase={phase} now={now} />
               </motion.div>
@@ -309,7 +311,8 @@ function StageHead({ race, phase, now }: { race: RaceView | null; phase: Phase; 
       title = now >= race.endTs ? "Photo finish" : "And they're off";
       sub = now >= race.endTs ? "Settling the result back on Solana..." : `${fmtClock(race.endTs - now)} to the line. ${race.tickCount} onchain ticks so far.`;
     }
-    if (phase === "finished") { title = `${winners} wins`; sub = `Settled on Solana after ${race.tickCount} onchain ticks. Pot ${fmtSol(race.totalPool)} SOL.`; }
+    if (phase === "finished" && now - race.endTs < PHOTO_HOLD) { title = "Photo finish"; sub = "Reading the print..."; }
+    else if (phase === "finished") { title = `${winners} wins`; sub = `Settled on Solana after ${race.tickCount} onchain ticks. Pot ${fmtSol(race.totalPool)} SOL.`; }
     if (phase === "cancelled") { title = "Race cancelled"; sub = "Every ticket refunds in full."; }
   }
   return (
@@ -413,7 +416,7 @@ function RaceStage({ race, ppm, history, phase, now }: { race: RaceView; ppm: nu
   const [showCard, setShowCard] = useState(true);
   useEffect(() => {
     if (phase !== "finished") { setShowCard(true); return; }
-    const t = setTimeout(() => setShowCard(false), 5000);
+    const t = setTimeout(() => setShowCard(false), 5000 + Math.max(0, race.endTs + PHOTO_HOLD - Date.now() / 1000) * 1000);
     return () => clearTimeout(t);
   }, [phase, race.id]);
   const sorted = [...race.changePpm].sort((a, b) => b - a);
@@ -423,7 +426,7 @@ function RaceStage({ race, ppm, history, phase, now }: { race: RaceView; ppm: nu
       <div className="track-frame">
         <RaceCanvas frame={{ race, ppm, history, phase }} />
         <AnimatePresence>
-          {phase === "finished" && showCard && (
+          {phase === "finished" && showCard && now - race.endTs >= PHOTO_HOLD && (
             <motion.div className="winner-card" key="win"
               initial={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.7, y: 30 }} animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.9 }}
@@ -442,7 +445,7 @@ function RaceStage({ race, ppm, history, phase, now }: { race: RaceView; ppm: nu
         <Megaphone size={16} />
         <AnimatePresence mode="popLayout" initial={false}>
           <motion.span key={lines[0] ?? "none"} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} transition={{ duration: 0.3 }}>
-            {lines[0] ?? "Waiting for the gun"}
+            {lines[0] ?? (phase === "gates" ? "They're loading into the stalls" : "Waiting for the gun")}
           </motion.span>
         </AnimatePresence>
       </div>
