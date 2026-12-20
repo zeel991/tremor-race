@@ -1,0 +1,105 @@
+/* Tremor design tokens.
+   Theme: dark only (the brand is a live market terminal; there is no light mode).
+   Radius rule: interactive controls are full pills, panels are 16px, inputs and small tiles are 12px.
+   Accent: one lime, used for primary actions, "up" moves and live state. Token colours are data colours only. */
+:root {
+  --bg: #0a0b0a;
+  --bg-2: #0e100f;
+  --surface: #121513;
+  --surface-2: #181c1a;
+  --surface-3: #1f2421;
+  --line: rgb(255 255 255 / 0.07);
+  --line-2: rgb(255 255 255 / 0.13);
+  --text: #eceee9;
+  --muted: #949b95;
+  --dim: #646b65;
+  --accent: #c8f04b;
+  --accent-ink: #151b06;
+  --accent-soft: rgb(200 240 75 / 0.12);
+  --up: #c8f04b;
+  --down: #ff6f61;
+  --warn: #f5c451;
+  --r-panel: 16px;
+  --r-tile: 12px;
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+  color-scheme: dark;
+  font-family: var(--sans);
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body { margin: 0; background: var(--bg); min-height: 100dvh; }
+a { color: inherit; }
+::selection { background: var(--accent); color: var(--accent-ink); }
+.mono, .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.muted { color: var(--muted); }
+.dim { color: var(--dim); }
+.up { color: var(--up); }
+.down { color: var(--down); }
+
+/* film grain on a fixed layer, never on scrolling content */
+.grain::after {
+  content: ""; position: fixed; inset: 0; z-index: 100; pointer-events: none; opacity: 0.05;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* buttons: pills */
+.btn {
+  font: 500 15px/1 var(--sans); display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 44px; padding: 0 20px; border-radius: 999px; border: 1px solid var(--line-2); white-space: nowrap;
+  background: var(--surface-2); color: var(--text); cursor: pointer; text-decoration: none;
+  transition: transform 0.2s var(--ease), background 0.2s var(--ease), border-color 0.2s var(--ease), opacity 0.2s;
+}
+.btn:hover { border-color: rgb(255 255 255 / 0.24); background: var(--surface-3); }
+.btn:active { transform: translateY(1px) scale(0.99); }
+.btn:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+.btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; font-weight: 600; }
+.btn.primary:hover { background: #d4f569; }
+.btn.ghost { background: transparent; }
+.btn.sm { height: 34px; padding: 0 14px; font-size: 13px; }
+.btn.icon { width: 40px; padding: 0; height: 40px; }
+
+.chip {
+  font: 500 13px/1 var(--mono); height: 30px; padding: 0 12px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--line-2); background: transparent; color: var(--muted); transition: all 0.2s var(--ease);
+}
+.chip:hover { color: var(--text); }
+.chip.on { background: var(--text); color: var(--bg); border-color: var(--text); }
+
+/* brand */
+.wordmark { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; font-size: 19px; letter-spacing: -0.02em; text-decoration: none; color: var(--text); }
+.wordmark svg { display: block; }
+
+/* live indicator: a real semantic state, used only next to live data */
+.live { display: inline-flex; align-items: center; gap: 8px; }
+.live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 0 rgb(200 240 75 / 0.6); }
+@media (prefers-reduced-motion: no-preference) { .live::before { animation: livePulse 1.8s var(--ease) infinite; } }
+@keyframes livePulse { 0% { box-shadow: 0 0 0 0 rgb(200 240 75 / 0.5); } 70% { box-shadow: 0 0 0 8px rgb(200 240 75 / 0); } 100% { box-shadow: 0 0 0 0 rgb(200 240 75 / 0); } }
+
+/* skeleton shimmer */
+.skel { background: linear-gradient(90deg, var(--surface-2) 0%, var(--surface-3) 50%, var(--surface-2) 100%); background-size: 200% 100%; border-radius: 8px; }
+@media (prefers-reduced-motion: no-preference) { .skel { animation: shimmer 1.6s linear infinite; } }
+@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+.seismo svg { display: block; width: 100%; }
+.seismo .grid line { stroke: var(--line); }
+.seismo .lane-zero { stroke: rgb(255 255 255 / 0.08); stroke-dasharray: 2 4; }
+.seismo.with-labels { display: grid; grid-template-columns: 1fr 112px; gap: 14px; }
+.seismo-labels { display: flex; flex-direction: column; }
+.seismo-labels > div { display: flex; justify-content: space-between; align-items: center; font-size: 13px; transition: opacity .25s; }
+.seismo-labels .sym { font-weight: 600; }
+.glyph { display: inline-block; border-radius: 50%; flex: none; overflow: hidden; background: var(--surface-3); box-shadow: 0 0 0 1.5px var(--c), 0 0 12px -2px var(--c); }
+.glyph img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.spark { display: block; width: 100%; height: 30px; }
+.odo { display: inline-flex; line-height: 1.15; height: 1.15em; overflow: hidden; vertical-align: bottom; }
+.odo-d { display: inline-block; height: 1.15em; overflow: hidden; }
+.odo-col { display: flex; flex-direction: column; transition: transform 0.6s var(--ease); }
+.odo-col > span { height: 1.15em; }
+@media (prefers-reduced-motion: reduce) { .odo-col { transition: none; } }

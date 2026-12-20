@@ -277,7 +277,8 @@ async function main() {
   const bots = loadBots(BOTS);
   if (bots.length) await fundBots(bots);
   for (let n = 0; RACES === 0 || n < RACES; n++) {
-    const id = toNum((await base.account.config.fetch(configPda())).nextRaceId);
+    let id = -1;
+    try { id = toNum((await base.account.config.fetch(configPda())).nextRaceId); } catch (e) { log("rpc error, retrying in 10 s:", String((e as Error)?.message ?? e).split("\n")[0]); await sleep(10000); n--; continue; }
     try { await runRace(bots); } catch (e) {
       log("race failed:", String((e as Error)?.message ?? e).split("\n")[0]);
       try {
@@ -290,4 +291,5 @@ async function main() {
   }
 }
 
+process.on("unhandledRejection", (e) => log("unhandled (ignored):", String((e as Error)?.message ?? e).split("\n")[0]));
 main().catch((e) => { console.error(e); process.exit(1); });

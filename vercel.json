@@ -1,0 +1,5 @@
+{
+  "buildCommand": "npm run build:app",
+  "outputDirectory": "app/dist",
+  "rewrites": [{ "source": "/((?!tokens/|assets/|favicon).*)", "destination": "/index.html" }]
+}

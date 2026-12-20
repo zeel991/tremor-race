@@ -4,6 +4,8 @@ import { Keypair, Transaction, VersionedTransaction, type PublicKey } from "@sol
 import type { Wallet } from "@coral-xyz/anchor";
 import { BASE_RPC, BASE_WS } from "../../client/derby";
 import { App } from "./App";
+import { Landing } from "./landing/Landing";
+import { useRoute } from "./ui";
 
 /** The signer the game uses: a browser wallet (Phantom, Backpack…) or a local demo burner. */
 export interface Player { publicKey: PublicKey; wallet: Wallet; kind: "wallet" | "burner" }
@@ -52,12 +54,20 @@ function PlayerProvider({ children }: { children: ReactNode }) {
   return <PlayerCtx.Provider value={value}>{children}</PlayerCtx.Provider>;
 }
 
+function Page() {
+  const path = useRoute();
+  useEffect(() => {
+    document.title = path.startsWith("/play") ? "Play · Tremor" : "Tremor: race the market, live";
+  }, [path]);
+  return path.startsWith("/play") ? <App /> : <Landing />;
+}
+
 export function Root() {
   return (
     <ConnectionProvider endpoint={BASE_RPC} config={{ commitment: "confirmed", wsEndpoint: BASE_WS }}>
       <WalletProvider wallets={[]} autoConnect>
         <PlayerProvider>
-          <App />
+          <Page />
         </PlayerProvider>
       </WalletProvider>
     </ConnectionProvider>
