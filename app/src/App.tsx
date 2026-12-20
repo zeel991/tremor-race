@@ -410,6 +410,9 @@ function Paddock({ d, phase, pick, setPick, focus, setFocus }: {
 function RaceStage({ race, ppm, history, phase, now }: { race: RaceView; ppm: number[]; history: HistoryPoint[]; phase: Phase; now: number }) {
   const lines = useCommentary(ppm, phase, race, now);
   const reduce = useReducedMotion();
+  // the stand finds its voice as the field reaches the final furlong
+  const tenOut = phase === "running" && race.endTs - now <= 10 && race.endTs - now > 0;
+  useEffect(() => { if (tenOut) sfx.roar(); }, [tenOut, race.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (phase === "running" && now < race.endTs) sfx.hoof(); }, [Math.floor(now * 3), phase]); // eslint-disable-line react-hooks/exhaustive-deps
   const winners = LINEUP.map((_, i) => i).filter((i) => race.winnerMask & (1 << i));
   // the winner card holds the moment, then steps aside so the whole field is visible
