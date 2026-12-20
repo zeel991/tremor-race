@@ -35,6 +35,8 @@ export interface HistoryPoint { t: number; ppm: number[] }
 export interface PricePoint { t: number; p: (number | null)[] }
 
 const priceKey = () => `tremor-prices-${TRACK.key}`;
+/** The keeper records the last 30 minutes of every track's oracle prices, so the form guide is full on a first visit. */
+const HISTORY_URL = (import.meta.env.VITE_HISTORY_URL as string | undefined) ?? "https://tremor-keeper.onrender.com/history";
 const PRICE_WINDOW_S = 30 * 60; // keep the last 30 minutes of form
 function loadPrices(): PricePoint[] {
   try {
@@ -97,6 +99,26 @@ export function useDerby(player: Player | null) {
   const [history, setHistory] = useState<HistoryPoint[]>([]);
   const [prices, setPrices] = useState<PricePoint[]>(loadPrices);
   const lastSample = useRef(0);
+
+  // Backfill the form guide from the keeper's recorded history, merged with what this browser has.
+  useEffect(() => {
+    const ctl = new AbortController();
+    fetch(`${HISTORY_URL}?track=${TRACK.key}`, { signal: ctl.signal })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((pts: PricePoint[]) => {
+        if (!Array.isArray(pts) || !pts.length) return;
+        const cutoff = Date.now() / 1000 - PRICE_WINDOW_S;
+        const ok = pts.filter((x) => x && typeof x.t === "number" && x.t >= cutoff && Array.isArray(x.p) && x.p.length === LINEUP.length);
+        setPrices((prev) => {
+          const byT = new Map<number, PricePoint>();
+          for (const x of ok) byT.set(x.t, x);
+          for (const x of prev) byT.set(x.t, x); // this browser's own samples win where both exist
+          return [...byT.values()].sort((a, b) => a.t - b.t);
+        });
+      })
+      .catch(() => { /* keeper unreachable: the chart fills in live as before */ });
+    return () => ctl.abort();
+  }, []);
   const historyRace = useRef<number | null>(null);
   const raceRef = useRef<RaceView | null>(null);
   raceRef.current = race;

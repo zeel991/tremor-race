@@ -4,6 +4,7 @@
 // Usage: npm run keeper -- [--races N] [--bots N] [--bet-secs S] [--race-secs S] [--once]
 import { readFileSync, writeFileSync, existsSync, appendFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { startHistory, handleHistory } from "./history";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -418,7 +419,9 @@ function serveHealth() {
   const port = Number(process.env.PORT);
   if (!port) return;
   const started = new Date().toISOString();
-  createServer((_req, res) => {
+  startHistory(erConn, (e) => log("history sample:", String((e as Error)?.message ?? e).split("\n")[0].slice(0, 100)));
+  createServer((req, res) => {
+    if (handleHistory(req, res)) return;
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ ok: true, keeper: keeper.publicKey.toBase58(), started }));
   }).listen(port, () => log(`health server on :${port}`));

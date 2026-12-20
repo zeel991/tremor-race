@@ -362,10 +362,10 @@ function Paddock({ d, phase, pick, setPick, focus, setFocus }: {
           </div>
         </div>
         {hasForm ? <Seismo form={form} height={220} focus={shown} /> : (
-          <div className="form-empty"><div className="skel" /><p className="muted">Recording prices from the oracle. The chart fills in as you watch.</p></div>
+          <div className="form-empty"><div className="skel" /><p className="muted">Loading recent prices from the oracle.</p></div>
         )}
         {hasForm && form.span < windowS - 5 && (
-          <p className="dim small">{Math.floor(form.span / 60)}m {form.span % 60}s of history so far, kept in this browser. Past moves don't predict the next minute.</p>
+          <p className="dim small">{Math.floor(form.span / 60)}m {form.span % 60}s of oracle history so far. Past moves don't predict the next minute.</p>
         )}
       </div>
 
