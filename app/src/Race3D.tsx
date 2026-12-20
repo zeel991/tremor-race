@@ -251,6 +251,35 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
       return m;
     };
     const smid = (standFrom + standTo) / 2;
+    // racegoers standing on the apron, two loose rows, thicker near the post
+    const people = tex(2048, 128, (g) => {
+      g.clearRect(0, 0, 2048, 128);
+      const coats = ["#1c1f24", "#2b3442", "#3a3f46", "#5b6b84", "#6e5a48", "#8a2f2f", "#d9dcd6", "#2f4a36", "#a7a29a", "#141619", "#4a3b5c", "#c7b98f"];
+      const skins = ["#e2b896", "#c08e6c", "#8d5c3e", "#f0cfb3", "#6b432c"];
+      for (let x = 4; x < 2044; x += 9 + Math.random() * 14) {
+        if (Math.random() < 0.18) x += 20;
+        const h = 92 + Math.random() * 26, w = 14 + Math.random() * 7, top = 128 - h;
+        g.fillStyle = coats[Math.floor(Math.random() * coats.length)];
+        g.beginPath(); g.roundRect(x - w / 2, top + 17, w, h * 0.5, 5); g.fill();
+        g.fillStyle = Math.random() < 0.5 ? "#1a1c20" : "#2c2f36";
+        g.fillRect(x - w / 2 + 2, top + 15 + h * 0.48, w / 2 - 2, 128 - (top + 15 + h * 0.48));
+        g.fillRect(x + 1, top + 15 + h * 0.48, w / 2 - 2, 128 - (top + 15 + h * 0.48));
+        g.fillStyle = skins[Math.floor(Math.random() * skins.length)];
+        g.beginPath(); g.ellipse(x, top + 8, 5.5, 7, 0, 0, TAU); g.fill();
+        if (Math.random() < 0.25) { g.fillStyle = "#15171a"; g.fillRect(x - 7, top - 1, 14, 5); g.fillRect(x - 4.5, top - 6, 9, 6); }
+        if (Math.random() < 0.3) { g.fillStyle = skins[0]; g.fillRect(x + w / 2 - 2, top + 4 - Math.random() * 10, 3, 18); }
+      }
+    });
+    people.wrapS = THREE.RepeatWrapping;
+    for (const [z, op] of [[outerZ + 2.4, 1], [outerZ + 5.2, 0.85]] as const) {
+      for (const [x0, x1] of [[XF - 160, XF + 70], [standFrom + 20, XF - 160]] as const) {
+        const len = x1 - x0, t = people.clone();
+        t.repeat.set(len / (x0 < XF - 150 ? 140 : 70), 1); t.offset.x = Math.random(); t.needsUpdate = true;
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(len, 1.8), new THREE.MeshStandardMaterial({ map: t, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.9, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.08, transparent: op < 1, opacity: op }));
+        m.position.set((x0 + x1) / 2, 0.9, z);
+        scene.add(m);
+      }
+    }
     add(new THREE.BoxGeometry(standLen, 1.4, 0.3), 0xd8dcd5, smid, 0.7, sz - 0.2);
     add(new THREE.BoxGeometry(standLen, 26, 1), 0x0e1115, smid, 13, sz + 19.4);
     add(new THREE.BoxGeometry(standLen + 4, 0.6, 24), 0x14171b, smid, 21.5, sz + 8);
@@ -837,7 +866,7 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
         else if (seg === 1) set("rail", "Rail cam", fx + 7.5, 1.5, 0.3, fx - 5, 1.3, midZ + 1.2, 46);
         else if (seg === 2) set("heli", "Helicopter", fx - 15 + d * 3, 10, -15, fx - 2, 0.4, midZ + 1, 38);
         else set("front", "Front", fx + 10, 2.4, -5.8, fx - 3, 1.1, midZ, 38);
-      } else if (running) set("closing", "Final 100m", fx + 7, 2.2, -6.2, fx - 1.5, 1.2, midZ, 40);
+      } else if (running) set("closing", "Final 100m", fx + 6 - Math.sin(now * 0.35) * 0.4, 2.5, -4.8, fx - 2.5, 1.2, midZ + 0.6, 38);
       else if (photo) set("photo", frozen ? "Photo finish camera" : "Slow motion replay", XF, 2.6, -18, XF, 1.3, midZ, 25);
       else if (after) {
         const a = reduce ? -1.2 : -Math.PI / 2 + Math.sin(after_u * 0.22) * 0.85; // sweep on the inside, clear of the field
