@@ -19,6 +19,7 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { LINEUP, TRACK } from "../../client/derby";
 import { LOGO, LOGO_IMG } from "./ui";
 import { PHOTO_HOLD, type RaceFrame } from "./raceShared";
+import { buildCrowd } from "./crowdReact";
 
 const V = 16;              // field speed, m/s
 const RAMP = 2;            // seconds to reach full speed out of the stalls
@@ -302,6 +303,9 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
       }
     }
     add(new THREE.BoxGeometry(standLen, 1.4, 0.3), 0xd8dcd5, smid, 0.7, sz - 0.2);
+    // the punters at the rail just past the post, who react to the result
+    const punters = buildCrowd(scene, XF + 6, outerZ + 0.85);
+
     add(new THREE.BoxGeometry(standLen, 26, 1), 0x0e1115, smid, 13, sz + 19.4);
     add(new THREE.BoxGeometry(standLen + 4, 0.6, 24), 0x14171b, smid, 21.5, sz + 8);
     add(new THREE.BoxGeometry(standLen + 4, 1.8, 0.4), 0x0c0e11, smid, 20.6, sz - 3.6);
@@ -753,7 +757,7 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
     ro.observe(box);
 
     // ── the director ──
-    let shot = "", cut = true, photoT0 = 0, lowerUntil = 0, swayT = 0;
+    let shot = "", cut = true, photoT0 = 0, lowerUntil = 0, swayT = 0, afterT0 = 0, resultFor = -1;
     const v3 = new THREE.Vector3(), look = new THREE.Vector3();
     const camGoal = new THREE.Vector3(), lookGoal = new THREE.Vector3();
     let fovGoal = 40;
@@ -783,7 +787,7 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
       if (!ready) { last = ts; return; }
       if (canvas.style.opacity !== "1") requestAnimationFrame(() => { canvas.style.opacity = "1"; });
       const gap = ts - last;
-      const calm = shot === "track" || shot === "heli" || shot === "winner";
+      const calm = shot === "track" || shot === "heli" || shot === "winner" || shot === "crowd";
       if (gap > 0 && gap < 200 && ++frames > 120) {
         ema += (gap - ema) * 0.05;
         slowFor = ema > 26 ? slowFor + 1 : 0;
@@ -915,6 +919,18 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
       const aspect = W / H;
       const wide = Math.min(1.9, Math.max(1, 1.7 / aspect));
       const after_u = now - race.endTs - PHOTO_HOLD;
+      // time since this client first showed the result (the settle can land after the photo hold)
+      if (after && !afterT0) afterT0 = now;
+      if (!after) afterT0 = 0;
+      const at = after ? now - afterT0 : 0;
+      if (after && resultFor !== race.id && runners.length) {
+        resultFor = race.id;
+        const second = order.find((i) => i !== star) ?? star;
+        punters.setResult(LINEUP[star].color, LINEUP[second].color, order.filter((i) => i !== star && i !== second).map((i) => LINEUP[i].color));
+      }
+      const near = (running && left < 16) || photo;
+      punters.group.visible = after || near;
+      if (punters.group.visible) punters.update(after ? "result" : near ? "cheer" : "idle", reduce ? 2.5 : now, reduce ? 4 : at - 3.4, dt);
       if (phase === "cancelled") set("wide", "Course", fx - 12, 9, -20, fx + 2, 0.5, midZ, 40);
       else if (inGates) {
         const t = reduce ? 0 : now - race.betCloseTs;
@@ -931,6 +947,12 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
         else set("front", "Front", fx + 10, 2.4, -5.8, fx - 3, 1.1, midZ, 38);
       } else if (running) set("closing", "Final 100m", fx + 6 - Math.sin(now * 0.35) * 0.4, 2.5, -4.8, fx - 2.5, 1.2, midZ + 0.6, 38);
       else if (photo) set("photo", frozen ? "Photo finish camera" : "Slow motion replay", XF, 2.6, -18, XF, 1.3, midZ, 25);
+      else if (after && at > 3.2 && at < 12.2) {
+        // cut to the punters at the rail and pan along them as each one takes the result in
+        const k = reduce ? 0.5 : Math.min(1, (at - 3.2) / 8.2), ease = k * k * (3 - 2 * k);
+        const px = punters.x0 + 1.1 + (punters.x1 - punters.x0 - 2.2) * ease;
+        set("crowd", "The crowd", px - 0.5, 1.95, outerZ - 3.3, px, 1.2, outerZ + 1.1, 38);
+      }
       else if (after) {
         const a = reduce ? -1.2 : -Math.PI / 2 + Math.sin(after_u * 0.22) * 0.85; // sweep on the inside, clear of the field
         const wz = runners.length ? laneZ(star) : midZ;
