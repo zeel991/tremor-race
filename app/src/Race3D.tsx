@@ -328,14 +328,14 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
       r.addColorStop(0, "rgba(255,255,255,1)"); r.addColorStop(0.25, "rgba(255,248,225,0.5)"); r.addColorStop(1, "rgba(255,248,225,0)");
       g.fillStyle = r; g.fillRect(0, 0, 128, 128);
     });
-    const glowMat = new THREE.SpriteMaterial({ map: glow, color: 0xfff2d6, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, transparent: true, opacity: 0.9 });
+    const glowMat = new THREE.SpriteMaterial({ map: glow, color: 0xfff2d6, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, transparent: true, opacity: 0.5 });
     for (let x = -60; x < rx1; x += 150) {
       for (const z of [-26, outerZ + 42]) {
         add(new THREE.CylinderGeometry(0.22, 0.35, 32, 8), 0x22272d, x, 16, z);
         add(new THREE.BoxGeometry(4.5, 2.2, 0.6), 0xfffbe8, x, 32.5, z, 0xfffbe8, 1.8);
         const sp = new THREE.Sprite(glowMat);
         sp.position.set(x, 32.5, z + (z < 0 ? 0.5 : -0.5));
-        sp.scale.setScalar(22);
+        sp.scale.setScalar(9);
         scene.add(sp);
         if (!narrow && x > standFrom - 160 && x < standTo + 160) {
           const lf = new Lensflare();
@@ -596,8 +596,8 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
           l.m.scale.set(1, n / (l.len || 1), 1);
         };
         const V3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-        const torso = limb(0.155, 0.36, silk);
-        torso.m.scale.x = 1.2;
+        const torso = limb(0.135, 0.4, silk);
+        torso.m.scale.x = 1.05;
         const neckL = limb(0.055, 0.06, skin);
         const head = new THREE.Mesh(new THREE.SphereGeometry(0.1, 20, 14), skin);
         head.castShadow = true;
@@ -621,11 +621,11 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
         jockey.add(whip);
         const pose = (drive: number, ph: number, pace: number) => {
           const push = Math.sin(ph * 2) * (0.04 + 0.1 * drive) * pace;
-          const hipY = 0.3 + Math.sin(ph * 2 + 0.4) * 0.03 * pace;
+          const hipY = 0.24 + Math.sin(ph * 2 + 0.4) * 0.03 * pace;
           const hip = V3(0, hipY, -0.08 + push * 0.3);
-          const neck = V3(0, 0.5 - 0.04 * drive, 0.44 + push * 0.4);
+          const neck = V3(0, 0.42 - 0.04 * drive, 0.44 + push * 0.4);
           place(torso, hip, neck);
-          const hc = V3(0, 0.6 - 0.04 * drive, 0.6 + push * 0.4);
+          const hc = V3(0, 0.5 - 0.04 * drive, 0.6 + push * 0.4);
           place(neckL, neck, hc);
           head.position.copy(hc).add(V3(0, -0.02, 0.02));
           helmet.position.copy(hc).add(V3(0, 0.0, -0.01));
@@ -634,13 +634,13 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
           goggles.position.copy(hc).add(V3(0, 0.0, 0.03)); goggles.rotation.set(-0.2, 0, Math.PI * 0.1);
           [-1, 1].forEach((sd, k) => {
             const hipP = V3(sd * 0.12, hipY - 0.02, -0.06 + push * 0.3);
-            const knee = V3(sd * 0.25, 0.16, 0.3);
+            const knee = V3(sd * 0.24, 0.12, 0.3);
             const foot = V3(sd * 0.29, -0.2, 0.16);
             place(thighs[k], hipP, knee);
             place(shins[k], knee, foot);
-            const sh = V3(sd * 0.17, 0.47 - 0.04 * drive, 0.4 + push * 0.4);
+            const sh = V3(sd * 0.15, 0.39 - 0.04 * drive, 0.4 + push * 0.4);
             const hand = V3(sd * 0.09, 0.2 + Math.max(0, push) * 0.4, 0.84 + push * 1.6);
-            const elbow = V3(sd * 0.23, 0.34, 0.58 + push * 0.8);
+            const elbow = V3(sd * 0.21, 0.27, 0.58 + push * 0.8);
             place(uppers[k], sh, elbow);
             place(fores[k], elbow, hand);
             gloves[k].position.copy(hand);
@@ -657,7 +657,7 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
         reins.frustumCulled = false;
         scene.add(reins);
         const blinkers = [0, 1].map(() => {
-          const c = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 8, 0, TAU, 0, Math.PI / 2), sleeve);
+          const c = new THREE.Mesh(new THREE.SphereGeometry(0.042, 12, 8, 0, TAU, 0, Math.PI / 2), leather);
           scene.add(c);
           return c;
         });
