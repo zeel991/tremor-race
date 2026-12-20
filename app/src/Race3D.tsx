@@ -256,18 +256,33 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
       g.clearRect(0, 0, 2048, 128);
       const coats = ["#1c1f24", "#2b3442", "#3a3f46", "#5b6b84", "#6e5a48", "#8a2f2f", "#d9dcd6", "#2f4a36", "#a7a29a", "#141619", "#4a3b5c", "#c7b98f"];
       const skins = ["#e2b896", "#c08e6c", "#8d5c3e", "#f0cfb3", "#6b432c"];
-      for (let x = 4; x < 2044; x += 9 + Math.random() * 14) {
-        if (Math.random() < 0.18) x += 20;
-        const h = 92 + Math.random() * 26, w = 14 + Math.random() * 7, top = 128 - h;
-        g.fillStyle = coats[Math.floor(Math.random() * coats.length)];
-        g.beginPath(); g.roundRect(x - w / 2, top + 17, w, h * 0.5, 5); g.fill();
+      for (let x = 6; x < 2040; x += 12 + Math.random() * 16) {
+        if (Math.random() < 0.22) x += 18;
+        const h = 96 + Math.random() * 24, top = 128 - h, sw = 6 + Math.random() * 2.5, hip = 4.5 + Math.random() * 1.5;
+        const coat = coats[Math.floor(Math.random() * coats.length)];
+        const legTop = top + 16 + h * 0.42;
+        // legs, then a tapered coat with rounded shoulders, a neck and a head
         g.fillStyle = Math.random() < 0.5 ? "#1a1c20" : "#2c2f36";
-        g.fillRect(x - w / 2 + 2, top + 15 + h * 0.48, w / 2 - 2, 128 - (top + 15 + h * 0.48));
-        g.fillRect(x + 1, top + 15 + h * 0.48, w / 2 - 2, 128 - (top + 15 + h * 0.48));
-        g.fillStyle = skins[Math.floor(Math.random() * skins.length)];
-        g.beginPath(); g.ellipse(x, top + 8, 5.5, 7, 0, 0, TAU); g.fill();
-        if (Math.random() < 0.25) { g.fillStyle = "#15171a"; g.fillRect(x - 7, top - 1, 14, 5); g.fillRect(x - 4.5, top - 6, 9, 6); }
-        if (Math.random() < 0.3) { g.fillStyle = skins[0]; g.fillRect(x + w / 2 - 2, top + 4 - Math.random() * 10, 3, 18); }
+        g.fillRect(x - hip + 0.5, legTop, hip - 1, 128 - legTop);
+        g.fillRect(x + 0.5, legTop, hip - 1, 128 - legTop);
+        g.fillStyle = coat;
+        g.beginPath();
+        g.moveTo(x - sw + 2, top + 15);
+        g.quadraticCurveTo(x - sw, top + 15, x - sw, top + 19);
+        g.lineTo(x - hip - 0.5, legTop + 4);
+        g.lineTo(x + hip + 0.5, legTop + 4);
+        g.lineTo(x + sw, top + 19);
+        g.quadraticCurveTo(x + sw, top + 15, x + sw - 2, top + 15);
+        g.closePath(); g.fill();
+        g.fillStyle = "rgba(0,0,0,0.25)"; g.fillRect(x - 0.5, top + 16, 1, h * 0.4);
+        const skin = skins[Math.floor(Math.random() * skins.length)];
+        g.fillStyle = skin;
+        g.fillRect(x - 1.6, top + 11, 3.2, 5);
+        g.beginPath(); g.ellipse(x, top + 7, 4, 5.2, 0, 0, TAU); g.fill();
+        g.fillStyle = ["#1a1310", "#3b2618", "#6b4a2b", "#b9a27a", "#111"][Math.floor(Math.random() * 5)];
+        g.beginPath(); g.ellipse(x, top + 4.5, 4.2, 3, 0, Math.PI, 0); g.fill();
+        if (Math.random() < 0.2) { g.fillStyle = "#15171a"; g.fillRect(x - 6, top + 2, 12, 2.5); g.fillRect(x - 3.8, top - 3, 7.6, 5.5); }
+        if (Math.random() < 0.25) { g.fillStyle = coat; g.save(); g.translate(x + sw - 1, top + 18); g.rotate(-0.25 - Math.random() * 0.4); g.fillRect(-1.6, -22, 3.2, 22); g.fillStyle = skin; g.fillRect(-1.5, -26, 3, 4.5); g.restore(); }
       }
     });
     people.wrapS = THREE.RepeatWrapping;
@@ -402,7 +417,12 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
     ring.position.copy(disc.position);
     scene.add(ring);
     add(new THREE.CylinderGeometry(0.08, 0.08, 2.6, 8), 0xf4f5f0, XF + 3, 1.3, -1.4);
-    add(new THREE.BoxGeometry(1, 1.4, 1), 0xf4f5f0, XF + 3, 3.2, -1.4);
+    // the judge's box: white hut with a dark glazed band facing the line and a pitched cap
+    add(new THREE.BoxGeometry(1.1, 1.5, 1.1), 0xf4f5f0, XF + 3, 3.3, -1.4);
+    add(new THREE.BoxGeometry(1.14, 0.5, 1.14), 0x15191e, XF + 3, 3.55, -1.4);
+    add(new THREE.BoxGeometry(1.3, 0.1, 1.3), 0x2a6b3f, XF + 3, 4.1, -1.4);
+    const cap = add(new THREE.ConeGeometry(0.95, 0.45, 4), 0x2a6b3f, XF + 3, 4.37, -1.4);
+    cap.rotation.y = Math.PI / 4;
 
     // furlong poles
     for (let k = 1; k <= 5; k++) {
@@ -730,9 +750,23 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
     const ta = new THREE.Vector3(), tb = new THREE.Vector3(), h0 = new THREE.Vector3(), h1 = new THREE.Vector3(), mo = new THREE.Vector3();
     const b0 = new THREE.Vector3(), b1 = new THREE.Vector3(), m0 = new THREE.Vector3(), m1 = new THREE.Vector3();
     let raf = 0, last = performance.now();
+    // if a device can't keep up, step quality down: first bloom and resolution, then shadows
+    let ema = 16.7, slowFor = 0, quality = 2, frames = 0;
+    const degrade = () => {
+      quality--;
+      if (quality === 1) { bloom.enabled = false; renderer.setPixelRatio(Math.min(1.25, window.devicePixelRatio || 1)); }
+      else { renderer.setPixelRatio(1); renderer.shadowMap.enabled = false; scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) m.needsUpdate = true; }); }
+      resize();
+    };
     const draw = (ts: number) => {
       raf = requestAnimationFrame(draw);
-      const dt = Math.min(0.05, (ts - last) / 1000); last = ts;
+      const gap = ts - last;
+      if (gap > 0 && gap < 200 && ++frames > 120) {
+        ema += (gap - ema) * 0.05;
+        slowFor = ema > 26 ? slowFor + 1 : 0;
+        if (slowFor > 90 && quality > 0) { degrade(); slowFor = 0; ema = 16.7; }
+      }
+      const dt = Math.min(0.05, gap / 1000); last = ts;
       const { race, ppm, phase } = f.current;
       const now = Date.now() / 1000;
       const hold = phase === "finished" && race.endTs > 0 && now - race.endTs < PHOTO_HOLD;
