@@ -9,3 +9,5 @@ test-ledger
 keeper/.bots.json
 keeper/*.log
 app/dist
+.vercel
+.env*
