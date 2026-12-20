@@ -26,6 +26,7 @@
 .menu button span { display: flex; flex-direction: column; gap: 2px; }
 .menu small { color: var(--muted); font-size: 12px; }
 .menu .acc { color: var(--accent); }
+.menu p.who { margin: 8px 12px 4px; color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu p { margin: 6px 12px 10px; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
 
 .app-banner { margin-top: 16px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 16px; border-radius: var(--r-panel); background: rgb(245 196 81 / 0.07); border: 1px solid rgb(245 196 81 / 0.25); font-size: 14px; color: var(--warn); }

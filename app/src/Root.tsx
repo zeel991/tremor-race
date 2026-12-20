@@ -7,9 +7,10 @@ import { BASE_RPC, BASE_WS } from "../../client/derby";
 import { App } from "./App";
 import { Landing } from "./landing/Landing";
 import { useRoute } from "./ui";
+import { PrivyShell, usePrivyPlayer } from "./privy";
 
 /** The signer the game uses: a browser wallet (Phantom, Backpack…) or a local demo burner. */
-export interface Player { publicKey: PublicKey; wallet: Wallet; kind: "wallet" | "burner" }
+export interface Player { publicKey: PublicKey; wallet: Wallet; kind: "privy" | "wallet" | "burner" }
 
 const PlayerCtx = createContext<{ player: Player | null; useBurner: () => void; dropBurner: () => void }>({
   player: null, useBurner: () => {}, dropBurner: () => {},
@@ -32,16 +33,18 @@ function burnerWallet(kp: Keypair): Wallet {
 
 function PlayerProvider({ children }: { children: ReactNode }) {
   const adapter = useAnchorWallet();
+  const privy = usePrivyPlayer();
   const [burner, setBurner] = useState<Keypair | null>(() => {
     const s = localStorage.getItem(BURNER_KEY);
     return s ? Keypair.fromSecretKey(Uint8Array.from(JSON.parse(s))) : null;
   });
-  useEffect(() => { if (adapter && burner) setBurner(null); }, [adapter, burner]);
+  useEffect(() => { if ((adapter || privy.wallet) && burner) setBurner(null); }, [adapter, privy.wallet, burner]);
   const player = useMemo<Player | null>(() => {
+    if (privy.wallet) return { publicKey: privy.wallet.publicKey, wallet: privy.wallet, kind: "privy" };
     if (adapter) return { publicKey: adapter.publicKey, wallet: adapter as Wallet, kind: "wallet" };
     if (burner) return { publicKey: burner.publicKey, wallet: burnerWallet(burner), kind: "burner" };
     return null;
-  }, [adapter, burner]);
+  }, [privy.wallet, adapter, burner]);
   const value = useMemo(() => ({
     player,
     useBurner: () => {
@@ -72,9 +75,11 @@ export function Root() {
   return (
     <ConnectionProvider endpoint={BASE_RPC} config={{ commitment: "confirmed", wsEndpoint: BASE_WS }}>
       <WalletProvider wallets={[]} autoConnect>
-        <PlayerProvider>
-          <Page />
-        </PlayerProvider>
+        <PrivyShell>
+          <PlayerProvider>
+            <Page />
+          </PlayerProvider>
+        </PrivyShell>
       </WalletProvider>
     </ConnectionProvider>
   );

@@ -3,11 +3,12 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { WalletReadyState } from "@solana/wallet-adapter-base";
 import {
-  SpeakerHigh, SpeakerSlash, Wallet, Lightning, ArrowUpRight, Copy, Drop, CaretDown, SignOut, Trophy, Megaphone,
+  SpeakerHigh, SpeakerSlash, Wallet, Lightning, ArrowUpRight, Copy, Drop, CaretDown, SignOut, Trophy, Megaphone, EnvelopeSimple,
 } from "@phosphor-icons/react";
 import { LINEUP, TRACK, TRACKS, PROGRAM_ID, LAMPORTS, ER_RPC, BASE_RPC, fmtSol, oddsFor, feedToNumber, ticketOutcome, trackPda, readOnlyProgram, toNum } from "../../client/derby";
 import { Connection } from "@solana/web3.js";
 import { usePlayer } from "./Root";
+import { usePrivyPlayer } from "./privy";
 import { useDerby, fetchRace, type RaceView, type HistoryPoint, type TicketView } from "./useDerby";
 import { sfx, setSound, soundOn } from "./sound";
 import {
@@ -63,7 +64,7 @@ export function App() {
   // A market-hours track whose feeds have gone quiet, with no race in play
   const stalest = d.feeds.reduce((m, f) => Math.max(m, f ? now - f.publishTime : Infinity), 0);
   const marketClosed = !!TRACK.marketHours && d.feeds.some(Boolean) && stalest > 120 && phase !== "running" && phase !== "betting" && phase !== "gates";
-  const lowFunds = player?.kind === "burner" && d.balance !== null && d.balance < 0.02 * LAMPORTS;
+  const lowFunds = (player?.kind === "burner" || player?.kind === "privy") && d.balance !== null && d.balance < 0.02 * LAMPORTS;
 
   return (
     <div className="app">
@@ -73,7 +74,7 @@ export function App() {
       {lowFunds && player && (
         <div className="app-banner">
           <Drop size={18} weight="fill" />
-          <span>Your demo wallet needs devnet SOL to bet.</span>
+          <span>{player.kind === "privy" ? "Your wallet" : "Your demo wallet"} needs devnet SOL to bet.</span>
           <code className="num">{player.publicKey.toBase58().slice(0, 6)}...{player.publicKey.toBase58().slice(-6)}</code>
           <button className="btn sm ghost" onClick={() => { navigator.clipboard.writeText(player.publicKey.toBase58()); notify("Address copied"); }}><Copy size={14} /> Copy address</button>
           <button className="btn sm" onClick={async () => {
@@ -222,6 +223,7 @@ function TopBar({ d, phase, now }: { d: ReturnType<typeof useDerby>; phase: Phas
           <span className="balance num">
             {d.balance === null ? "..." : <Odometer text={fmtSol(d.balance)} />} SOL
             {player.kind === "burner" && <span className="demo">demo</span>}
+            {player.kind === "privy" && <span className="demo">devnet</span>}
           </span>
         )}
         <WalletButton />
@@ -237,6 +239,7 @@ const PHASE_NAME: Record<Phase, string> = {
 function WalletButton() {
   const { wallets, select, connected, connecting, publicKey, disconnect } = useWallet();
   const { player, useBurner, dropBurner } = usePlayer();
+  const privy = usePrivyPlayer();
   const [open, setOpen] = useState(false);
   const installed = wallets.filter((w) => w.readyState === WalletReadyState.Installed);
   const ref = useRef<HTMLDivElement>(null);
@@ -259,11 +262,21 @@ function WalletButton() {
             {player ? (
               <>
                 <button onClick={() => { navigator.clipboard.writeText(addr!); setOpen(false); }}><Copy size={16} /> Copy address</button>
-                <button onClick={() => { if (connected) disconnect(); else dropBurner(); setOpen(false); }}><SignOut size={16} /> Disconnect</button>
+                {player.kind === "privy" && privy.email && <p className="who">Signed in as {privy.email}</p>}
+                <button onClick={() => {
+                  if (player.kind === "privy") privy.logout(); else if (connected) disconnect(); else dropBurner();
+                  setOpen(false);
+                }}><SignOut size={16} /> {player.kind === "privy" ? "Sign out" : "Disconnect"}</button>
                 {connected && publicKey && null}
               </>
             ) : (
               <>
+                {privy.enabled && (
+                  <button onClick={() => { privy.login(); setOpen(false); }} disabled={!privy.ready}>
+                    <EnvelopeSimple size={16} weight="bold" className="acc" />
+                    <span><b>Email, Google or X</b><small>We make you a Solana wallet, no extension needed</small></span>
+                  </button>
+                )}
                 <button onClick={() => { useBurner(); setOpen(false); }}>
                   <Lightning size={16} weight="fill" className="acc" />
                   <span><b>Demo wallet</b><small>Instant, lives in this browser</small></span>
