@@ -40,10 +40,16 @@ const dist = (t: number) => (t <= 0 ? 0 : t < RAMP ? (V * t * t) / (2 * RAMP) : 
 const laneZ = (i: number) => 1.3 + i * LANE;
 const pct = (ppm: number) => `${ppm >= 0 ? "+" : ""}${(ppm / 1e4).toFixed(3)}%`;
 
-function tex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void) {
-  const c = document.createElement("canvas");
-  c.width = w; c.height = h;
-  draw(c.getContext("2d")!);
+const CANVASES = new Map<string, HTMLCanvasElement>();
+let HORSE: Promise<import("three/addons/loaders/GLTFLoader.js").GLTF> | null = null;
+function tex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void, key?: string) {
+  let c = key ? CANVASES.get(key) : undefined;
+  if (!c) {
+    c = document.createElement("canvas");
+    c.width = w; c.height = h;
+    draw(c.getContext("2d")!);
+    if (key) CANVASES.set(key, c);
+  }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
@@ -132,7 +138,7 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
       pmrem.dispose();
     }
     // bloom on the lamps and highlights
-    const composer = new EffectComposer(renderer);
+    const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: narrow ? 2 : 4 }));
     composer.addPass(new RenderPass(scene, camera));
     const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), narrow ? 0.45 : 0.6, 0.5, 0.82);
     composer.addPass(bloom);
@@ -173,7 +179,7 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
         g.fillStyle = `rgba(20,14,8,${0.05 + Math.random() * 0.1})`;
         g.beginPath(); g.ellipse(Math.random() * 512, Math.random() * 512, 4 + Math.random() * 10, 2 + Math.random() * 5, Math.random() * 3, 0, TAU); g.fill();
       }
-    });
+    }, "turf");
     turf.wrapS = turf.wrapT = THREE.RepeatWrapping;
     turf.repeat.set(4000 / 3, 1200 / 3);
     const turfMat = new THREE.MeshStandardMaterial({ map: turf, bumpMap: turf, bumpScale: 2.2, roughness: 0.92 });
@@ -233,7 +239,7 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
         }
       }
       g.globalAlpha = 1;
-    });
+    }, "crowd");
     crowd.wrapS = THREE.RepeatWrapping;
     const standLen = standTo - standFrom;
     const sz = outerZ + 9.4;
@@ -284,7 +290,7 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
         if (Math.random() < 0.2) { g.fillStyle = "#15171a"; g.fillRect(x - 6, top + 2, 12, 2.5); g.fillRect(x - 3.8, top - 3, 7.6, 5.5); }
         if (Math.random() < 0.25) { g.fillStyle = coat; g.save(); g.translate(x + sw - 1, top + 18); g.rotate(-0.25 - Math.random() * 0.4); g.fillRect(-1.6, -22, 3.2, 22); g.fillStyle = skin; g.fillRect(-1.5, -26, 3, 4.5); g.restore(); }
       }
-    });
+    }, "people");
     people.wrapS = THREE.RepeatWrapping;
     for (const [z, op] of [[outerZ + 2.4, 1], [outerZ + 5.2, 0.85]] as const) {
       for (const [x0, x1] of [[XF - 160, XF + 70], [standFrom + 20, XF - 160]] as const) {
@@ -340,7 +346,7 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
         g.lineTo(x, crown);
       }
       g.lineTo(2048, 256); g.closePath(); g.fill();
-    });
+    }, "treeline");
     treeline.wrapS = THREE.RepeatWrapping;
     for (const [z, hgt, op] of [[outerZ + 170, 22, 1], [outerZ + 280, 36, 0.9], [-170, 26, 1]] as const) {
       const t = treeline.clone();
@@ -371,7 +377,7 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
       const r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
       r.addColorStop(0, "rgba(255,255,255,1)"); r.addColorStop(0.25, "rgba(255,248,225,0.5)"); r.addColorStop(1, "rgba(255,248,225,0)");
       g.fillStyle = r; g.fillRect(0, 0, 128, 128);
-    });
+    }, "glow");
     const glowMat = new THREE.SpriteMaterial({ map: glow, color: 0xfff2d6, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, transparent: true, opacity: 0.5 });
     for (let x = -60; x < rx1; x += 150) {
       for (const z of [-26, outerZ + 42]) {
@@ -531,13 +537,15 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
       root: THREE.Group; mixer: THREE.AnimationMixer; action: THREE.AnimationAction; stand: THREE.AnimationAction;
       anchor: THREE.Group; bones: Record<"sp1" | "sp3" | "mouth" | "eyeL" | "eyeR", THREE.Object3D>;
       jockey: THREE.Group; pose: (drive: number, ph: number, pace: number) => void; whip: THREE.Group; gloves: THREE.Mesh[];
-      reins: THREE.LineSegments; blinkers: THREE.Mesh[]; off: number;
+      reins: THREE.LineSegments; blinkers: THREE.Mesh[]; off: number; vel: number;
     };
     const runners: Runner[] = [];
     let clipDur = 1;
-    const loader = new GLTFLoader();
     let disposed = false;
-    loader.load("/models/horse-real.glb", (gltf) => {
+    const herd = new THREE.Group();
+    const built: Runner[] = [];
+    HORSE ??= new GLTFLoader().loadAsync("/models/horse-real.glb");
+    HORSE.then((gltf) => {
       if (disposed) return;
       const take = gltf.animations[0];
       if (!take) { fail.current(); return; }
@@ -637,14 +645,17 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
           jockey.add(m);
           return { m, len };
         };
+        const pd = new THREE.Vector3();
+        const pool = Array.from({ length: 40 }, () => new THREE.Vector3());
+        let pi = 0;
         const place = (l: Limb, a: THREE.Vector3, b: THREE.Vector3) => {
-          const d = new THREE.Vector3().subVectors(b, a);
+          const d = pd.subVectors(b, a);
           const n = d.length();
           l.m.position.copy(a).addScaledVector(d, 0.5);
           l.m.quaternion.setFromUnitVectors(Y, d.divideScalar(n || 1));
           l.m.scale.set(1, n / (l.len || 1), 1);
         };
-        const V3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+        const V3 = (x: number, y: number, z: number) => pool[pi++ % pool.length].set(x, y, z);
         const torso = limb(0.135, 0.4, silk);
         torso.m.scale.x = 1.05;
         const neckL = limb(0.055, 0.06, skin);
@@ -704,16 +715,22 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
         reinGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(8 * 3), 3));
         const reins = new THREE.LineSegments(reinGeo, new THREE.LineBasicMaterial({ color: 0x2b1a0e }));
         reins.frustumCulled = false;
-        scene.add(reins);
+        herd.add(reins);
         const blinkers = [0, 1].map(() => {
           const c = new THREE.Mesh(new THREE.SphereGeometry(0.042, 12, 8, 0, TAU, 0, Math.PI / 2), leather);
-          scene.add(c);
+          herd.add(c);
           return c;
         });
-        scene.add(root);
-        runners.push({ root, mixer, action, stand, anchor, bones, jockey, pose, whip, gloves, reins, blinkers, off: 0 });
+        herd.add(root);
+        built.push({ root, mixer, action, stand, anchor, bones, jockey, pose, whip, gloves, reins, blinkers, off: 0, vel: 0 });
       });
-    }, undefined, () => { if (!disposed) fail.current(); });
+      // compile every horse shader before the herd appears, so no frame stalls on first sight
+      renderer.compileAsync(herd, camera, scene).catch(() => undefined).then(() => {
+        if (disposed) return;
+        scene.add(herd);
+        runners.push(...built);
+      });
+    }).catch(() => { HORSE = null; if (!disposed) fail.current(); });
 
     // ── winner ring ──
     const winRing = new THREE.Mesh(new THREE.RingGeometry(1.0, 1.18, 48), new THREE.MeshBasicMaterial({ color: 0xc8f04b, transparent: true, opacity: 0, side: THREE.DoubleSide }));
@@ -749,30 +766,42 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
 
     const ta = new THREE.Vector3(), tb = new THREE.Vector3(), h0 = new THREE.Vector3(), h1 = new THREE.Vector3(), mo = new THREE.Vector3();
     const b0 = new THREE.Vector3(), b1 = new THREE.Vector3(), m0 = new THREE.Vector3(), m1 = new THREE.Vector3();
-    let raf = 0, last = performance.now();
+    // compile the whole scene's shaders before the first frame, then fade the view in
+    let ready = false;
+    renderer.compileAsync(scene, camera).catch(() => undefined).then(() => { ready = true; });
+    let raf = 0, last = performance.now(), clockOff: number | null = null, gun = 0, gunRace = -1;
     // if a device can't keep up, step quality down: first bloom and resolution, then shadows
     let ema = 16.7, slowFor = 0, quality = 2, frames = 0;
     const degrade = () => {
       quality--;
       if (quality === 1) { bloom.enabled = false; renderer.setPixelRatio(Math.min(1.25, window.devicePixelRatio || 1)); }
-      else { renderer.setPixelRatio(1); renderer.shadowMap.enabled = false; scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) m.needsUpdate = true; }); }
+      else renderer.setPixelRatio(1);
       resize();
     };
     const draw = (ts: number) => {
       raf = requestAnimationFrame(draw);
+      if (!ready) { last = ts; return; }
+      if (canvas.style.opacity !== "1") requestAnimationFrame(() => { canvas.style.opacity = "1"; });
       const gap = ts - last;
+      const calm = shot === "track" || shot === "heli" || shot === "winner";
       if (gap > 0 && gap < 200 && ++frames > 120) {
         ema += (gap - ema) * 0.05;
         slowFor = ema > 26 ? slowFor + 1 : 0;
-        if (slowFor > 90 && quality > 0) { degrade(); slowFor = 0; ema = 16.7; }
+        if (slowFor > 90 && quality > 0 && calm) { degrade(); slowFor = 0; ema = 16.7; }
       }
       const dt = Math.min(0.05, gap / 1000); last = ts;
       const { race, ppm, phase } = f.current;
-      const now = Date.now() / 1000;
+      const wallOff = Date.now() / 1000 - ts / 1000;
+      clockOff = clockOff === null || Math.abs(wallOff - clockOff) > 0.25 ? wallOff : clockOff + (wallOff - clockOff) * 0.002;
+      const now = clockOff + ts / 1000;
+      if (race.id !== gunRace) { gunRace = race.id; gun = 0; }
+      if (phase === "running" && !gun) gun = Math.max(race.startTs, now);
+      const gunAt = gun || race.startTs;
       const hold = phase === "finished" && race.endTs > 0 && now - race.endTs < PHOTO_HOLD;
-      const inGates = phase === "gates" || phase === "betting" || (phase === "running" && now < race.startTs);
+      const inGates = phase === "gates" || phase === "betting" || (phase === "running" && now < gunAt);
       const left = race.endTs - now;
-      const sinceGun = now - race.startTs;
+      // race time runs from the gun we saw to the real end, so a late start never teleports the field
+      const sinceGun = race.endTs > gunAt ? ((now - gunAt) / (race.endTs - gunAt)) * (race.endTs - race.startTs) : now - gunAt;
       const photo = (phase === "running" && left <= 0) || hold;
       const running = phase === "running" && !inGates && left > 0;
       const after = phase === "finished" && !hold;
@@ -805,7 +834,7 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
 
       runners.forEach((r, i) => {
         const target = inGates || phase === "cancelled" ? 0 : (-(lead - vals[i]) / spread) * GAP;
-        if (!photo) r.off += (target - r.off) * Math.min(1, dt * 2.2);
+        if (!photo) { const k = 1.8; r.vel += (k * k * (target - r.off) - 2 * k * r.vel) * dt; r.off += r.vel * dt; }
         const slow = replaying ? SLOMO : 1;
         r.root.position.x = fx + r.off;
         const pace = replaying ? 1 : speed / V;
@@ -909,15 +938,14 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
       }
       // ease inside a shot, hard cut between shots, a little handheld sway on the tracking cameras
       if (shot === "photo" && shotEl.current) shotEl.current.textContent = frozen ? "Photo finish camera" : "Slow motion replay";
-      const k = cut ? 1 : 1 - Math.exp(-dt * 7);
-      camera.position.lerp(camGoal, k);
-      look.lerp(lookGoal, k);
       const cutNow = cut;
       cut = false;
       swayT += dt;
-      const sway = reduce || shot === "photo" || shot === "stalls" ? 0 : 0.06;
+      const sway = reduce || shot === "photo" || shot === "stalls" ? 0 : 0.05;
+      camera.position.copy(camGoal);
       camera.position.y += Math.sin(swayT * 1.3) * sway;
       camera.position.x += Math.sin(swayT * 0.9 + 1) * sway;
+      look.copy(lookGoal);
       camera.fov = Math.min(75, fovGoal * wide);
       camera.updateProjectionMatrix();
       camera.lookAt(look);
@@ -933,7 +961,7 @@ export default function Race3D({ frame, onFail }: { frame: RaceFrame; onFail: ()
       spot.intensity = lit * 90;
 
       const excite = reduce ? 0 : running ? Math.min(1, Math.max(0.1, (22 - left) / 16)) : photo || (after && after_u < 6) ? 1 : 0.1;
-      crowd.offset.y = Math.abs(Math.sin(swayT * 11)) * 0.012 * excite;
+      crowd.offset.y = (0.5 + 0.5 * Math.sin(swayT * 5)) * 0.004 * excite;
       tierMat.emissiveIntensity = 0.2 + 0.18 * excite;
       // camera flashes in the stand, thicker near the line
       const rate = reduce ? 0 : photo || (after && after_u < 6) ? 30 : running && left < 10 ? 12 : running ? 3 : 1;
