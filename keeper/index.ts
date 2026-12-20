@@ -3,6 +3,7 @@
 //   → start_race / tick every second / finish_race (ER) → wait for settlement → sweep_fee (base)
 // Usage: npm run keeper -- [--races N] [--bots N] [--bet-secs S] [--race-secs S] [--once]
 import { readFileSync, writeFileSync, existsSync, appendFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -51,7 +52,8 @@ function walletFrom(kp: Keypair): Wallet {
   } as Wallet;
 }
 
-const keeper = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(KEYPAIR, "utf8"))));
+// On a host, KEEPER_KEY holds the keypair JSON (a secret env var) instead of a file.
+const keeper = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(process.env.KEEPER_KEY ?? readFileSync(KEYPAIR, "utf8"))));
 const baseConn = new Connection(BASE_RPC, "confirmed");
 const erConn = new Connection(ER_RPC, "confirmed");
 const base = makeProgram(baseConn, walletFrom(keeper));
@@ -131,7 +133,9 @@ async function feedAge(t: TrackInfo): Promise<number> {
 // ───────── demo bots ─────────
 const BOTS_FILE = join(here, ".bots.json");
 function loadBots(n: number): Keypair[] {
-  const saved: number[][] = existsSync(BOTS_FILE) ? JSON.parse(readFileSync(BOTS_FILE, "utf8")) : [];
+  // BOT_KEYS (env) keeps the same bots across restarts on a host with no persistent disk.
+  const saved: number[][] = process.env.BOT_KEYS ? JSON.parse(process.env.BOT_KEYS)
+    : existsSync(BOTS_FILE) ? JSON.parse(readFileSync(BOTS_FILE, "utf8")) : [];
   while (saved.length < n) saved.push(Array.from(Keypair.generate().secretKey));
   writeFileSync(BOTS_FILE, JSON.stringify(saved));
   return saved.slice(0, n).map((s) => Keypair.fromSecretKey(Uint8Array.from(s)));
@@ -357,7 +361,22 @@ async function trackLoop(t: TrackInfo, bots: Keypair[], delayMs: number) {
   }
 }
 
+// When a host gives us a PORT (Render web service), answer health checks and ping our own
+// public URL every 10 min so the free instance never idles out.
+function serveHealth() {
+  const port = Number(process.env.PORT);
+  if (!port) return;
+  const started = new Date().toISOString();
+  createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ ok: true, keeper: keeper.publicKey.toBase58(), started }));
+  }).listen(port, () => log(`health server on :${port}`));
+  const self = process.env.KEEP_ALIVE_URL ?? process.env.RENDER_EXTERNAL_URL;
+  if (self) setInterval(() => fetch(self).catch(() => {}), 10 * 60_000);
+}
+
 async function main() {
+  serveHealth();
   log(`keeper ${keeper.publicKey.toBase58()} · program ${PROGRAM_ID.toBase58()}`);
   log(`balance ${fmtSol(await baseConn.getBalance(keeper.publicKey))} SOL`);
   await ensureConfig();
