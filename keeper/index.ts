@@ -383,6 +383,22 @@ async function adopt(t: TrackInfo, bots: Keypair[]): Promise<number | null> {
   return id;
 }
 
+/**
+ * Race only while someone is watching. Every race costs devnet SOL (about 0.003 of it is
+ * delegation rent the keeper never gets back), so three tracks racing round the clock for an
+ * empty site drains the wallet in hours. The app calls GET /seen every 30 s while it is open;
+ * after IDLE_AFTER_S without one, each track finishes its race and waits. Only on a host (PORT
+ * set), where the app can reach us; IDLE_AFTER_S=0 turns it off.
+ */
+const IDLE_MS = Number(process.env.IDLE_AFTER_S ?? 600) * 1000;
+let lastSeen = Date.now(); // a fresh start counts as seen, so a redeploy never stalls a viewer
+async function waitForViewers(t: TrackInfo) {
+  if (!IDLE_MS || !Number(process.env.PORT) || Date.now() - lastSeen < IDLE_MS) return;
+  log(`[${t.name}] nobody watching for ${Math.round((Date.now() - lastSeen) / 60_000)} min; pausing races`);
+  while (Date.now() - lastSeen >= IDLE_MS) await sleep(1000);
+  log(`[${t.name}] a viewer is back; racing`);
+}
+
 async function trackLoop(t: TrackInfo, bots: Keypair[], delayMs: number) {
   await sleep(delayMs);
   const done: number[] = []; // settled races, oldest first, waiting to be closed
@@ -390,6 +406,7 @@ async function trackLoop(t: TrackInfo, bots: Keypair[], delayMs: number) {
   catch (e) { log(`[${t.name}] adopt failed:`, String((e as Error)?.message ?? e).split("\n")[0].slice(0, 140)); }
   let closedNote = false;
   for (let n = 0; RACES === 0 || n < RACES; n++) {
+    await waitForViewers(t);
     const age = await feedAge(t).catch(() => Infinity);
     if (age > 20) {
       if (!closedNote) log(`[${t.name}] feeds stale (${Number.isFinite(age) ? Math.round(age) + " s" : "unreadable"}); ${t.marketHours ? "market closed, " : ""}waiting`);
@@ -422,8 +439,15 @@ function serveHealth() {
   startHistory(erConn, (e) => log("history sample:", String((e as Error)?.message ?? e).split("\n")[0].slice(0, 100)));
   createServer((req, res) => {
     if (handleHistory(req, res)) return;
+    if ((req.url ?? "").startsWith("/seen")) {
+      lastSeen = Date.now();
+      res.writeHead(204, { "access-control-allow-origin": "*", "cache-control": "no-store" });
+      res.end();
+      return;
+    }
     res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ ok: true, keeper: keeper.publicKey.toBase58(), started }));
+    const seenAgo = Math.round((Date.now() - lastSeen) / 1000);
+    res.end(JSON.stringify({ ok: true, keeper: keeper.publicKey.toBase58(), started, lastViewerSecsAgo: seenAgo, idle: !!IDLE_MS && seenAgo * 1000 >= IDLE_MS }));
   }).listen(port, () => log(`health server on :${port}`));
   const self = process.env.KEEP_ALIVE_URL ?? process.env.RENDER_EXTERNAL_URL;
   if (self) setInterval(() => fetch(self).catch(() => {}), 10 * 60_000);

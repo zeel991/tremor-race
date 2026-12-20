@@ -71,7 +71,20 @@ function Page() {
   return <App key={track.id} />;
 }
 
+/** Tell the keeper someone is watching: it pauses races when nobody has the site open. */
+const KEEPER_URL = (import.meta.env.VITE_KEEPER_URL as string | undefined) ?? "https://tremor-keeper.onrender.com";
+function usePresence() {
+  useEffect(() => {
+    const ping = () => { if (!document.hidden) fetch(`${KEEPER_URL}/seen`, { mode: "cors", cache: "no-store" }).catch(() => {}); };
+    ping();
+    const id = setInterval(ping, 30_000);
+    document.addEventListener("visibilitychange", ping);
+    return () => { clearInterval(id); document.removeEventListener("visibilitychange", ping); };
+  }, []);
+}
+
 export function Root() {
+  usePresence();
   return (
     <ConnectionProvider endpoint={BASE_RPC} config={{ commitment: "confirmed", wsEndpoint: BASE_WS }}>
       <WalletProvider wallets={[]} autoConnect>
