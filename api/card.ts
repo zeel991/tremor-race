@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import { ImageResponse } from "@vercel/og";
 import type { Bet, RaceResult } from "../client/history.js";
 import { TRACKS } from "../client/tracks.js";
+import { markSvg } from "../app/src/brand.js";
 import { parse, lookupWithRace, sol, mult } from "./_ticket.js";
 
 const LOGO: Record<string, string> = {
@@ -13,7 +14,7 @@ const LOGO: Record<string, string> = {
   PYTH: "pyth.png", DRIFT: "drift.png", AAPL: "apple.svg", NVDA: "nvidia.svg", TSLA: "tesla.svg",
 };
 const C = { bg: "#0b0c0b", panel: "#121412", lane: "#1a1d1a", text: "#eceee9", muted: "#959c96", dim: "#5d635e", bar: "#3b403c", up: "#c8f04b", down: "#ff6f61", ink: "#151b06" };
-const MARK = `data:image/svg+xml;base64,${btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="${C.up}"/><path d="M5 17h5l2.5-7 4 13 3-9 2 3H27" fill="none" stroke="${C.ink}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`)}`;
+const MARK = `data:image/svg+xml;base64,${btoa(markSvg(C.up, 64))}`;
 
 const font = (f: string) => readFile(new URL(`./_fonts/${f}`, import.meta.url));
 const FONTS = Promise.all([font("Geist-400.ttf"), font("Geist-600.ttf"), font("GeistMono-500.ttf"), font("GeistMono-700.ttf")]).then(([a, b, c, d]) => [
@@ -42,17 +43,63 @@ function logo(sym: string, silks: string, color: string, size: number, origin: s
 const PHOTO = readFile(new URL("./_img/race.jpg", import.meta.url)).then((b) => `data:image/jpeg;base64,${b.toString("base64")}`);
 const GOLD = "#e8c766";
 
-/** A winner's rosette in the runner's colours: pleated ring, gold band, two ribbon tails. */
+/** Mix a #rrggbb colour toward white (t > 0) or black (t < 0). */
+function shade(hex: string, t: number): string {
+  const n = parseInt(hex.slice(1), 16), to = t > 0 ? 255 : 0, k = Math.abs(t);
+  const c = [n >> 16, (n >> 8) & 255, n & 255].map((v) => Math.round(v + (to - v) * k));
+  return `#${c.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+}
+
+/**
+ * A winner's rosette, 210x286, centre (105,100). Satin tails with a gold stripe and swallowtail ends,
+ * an outer pleated ring in the runner's colour, an inner pleated gold ring, and a struck-gold medallion
+ * whose dark face takes the runner's logo. Pleats alternate light and dark to read as folded fabric.
+ */
+const ROSETTE = { w: 210, h: 286, cx: 105, cy: 100, face: 37 };
 function rosette(color: string): string {
-  const pleats = Array.from({ length: 30 }, (_, i) => {
-    const a = (i / 30) * Math.PI * 2;
-    return `<circle cx="${(100 + Math.cos(a) * 76).toFixed(1)}" cy="${(96 + Math.sin(a) * 76).toFixed(1)}" r="17" fill="${color}" stroke="rgba(0,0,0,0.28)" stroke-width="2"/>`;
-  }).join("");
-  const tail = (d: string) => `<path d="${d}" fill="${color}" stroke="${GOLD}" stroke-width="3" stroke-linejoin="round"/>`;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="252" viewBox="0 0 200 252">
-    ${tail("M66 120 L104 128 L84 248 L68 230 L48 244 Z")}${tail("M134 120 L96 128 L116 248 L132 230 L152 244 Z")}
-    ${pleats}<circle cx="100" cy="96" r="78" fill="${color}"/><circle cx="100" cy="96" r="78" fill="rgba(0,0,0,0.14)"/>
-    <circle cx="100" cy="96" r="64" fill="${GOLD}"/><circle cx="100" cy="96" r="55" fill="#111311"/></svg>`;
+  const { cx, cy } = ROSETTE;
+  const P = (r: number, a: number) => `${(cx + Math.cos(a) * r).toFixed(2)} ${(cy + Math.sin(a) * r).toFixed(2)}`;
+  const ring = (n: number, rIn: number, rOut: number, dip: number, light: string, dark: string) =>
+    Array.from({ length: n }, (_, i) => {
+      const a0 = (i / n) * Math.PI * 2 - Math.PI / 2, a1 = ((i + 1) / n) * Math.PI * 2 - Math.PI / 2, am = (a0 + a1) / 2;
+      // each pleat: a wedge whose outer edge bulges, so the rim scallops
+      return `<path d="M${P(rIn, a0)} L${P(rOut - dip, a0)} Q${P(rOut + dip, am)} ${P(rOut - dip, a1)} L${P(rIn, a1)} Z" fill="${i % 2 ? dark : light}"/>`;
+    }).join("");
+  const tail = (sx: number) => {
+    // a satin strip from under the ring to a swallowtail, fanned out a little
+    const x0 = cx + sx * 8, x1 = cx + sx * 44, y0 = cy + 40, y1 = 276, w = 40;
+    const pts = [[x0 - w / 2, y0], [x0 + w / 2, y0], [x1 + w / 2, y1], [x1, y1 - 20], [x1 - w / 2, y1]];
+    const stripe = [[x0 - 4, y0], [x0 + 4, y0], [x1 + 4, y1 - 16], [x1 - 4, y1 - 16]];
+    const pt = (q: number[][]) => q.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+    return `<polygon points="${pt(pts)}" fill="url(#satin)"/><polygon points="${pt(stripe)}" fill="url(#metal)" opacity="0.9"/>`;
+  };
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${ROSETTE.w}" height="${ROSETTE.h}" viewBox="0 0 ${ROSETTE.w} ${ROSETTE.h}">
+  <defs>
+    <linearGradient id="satin" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="${shade(color, -0.45)}"/><stop offset="0.35" stop-color="${shade(color, 0.12)}"/>
+      <stop offset="0.6" stop-color="${color}"/><stop offset="1" stop-color="${shade(color, -0.5)}"/>
+    </linearGradient>
+    <linearGradient id="metal" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff4c7"/><stop offset="0.35" stop-color="#e9c763"/><stop offset="0.65" stop-color="#b88a2c"/><stop offset="1" stop-color="#f3d77e"/>
+    </linearGradient>
+    <radialGradient id="sheen" cx="0.32" cy="0.25" r="0.75">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.32"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#000000" stop-opacity="0.22"/>
+    </radialGradient>
+    <radialGradient id="face" cx="0.5" cy="0.4" r="0.7"><stop offset="0" stop-color="#22261f"/><stop offset="1" stop-color="#0b0c0a"/></radialGradient>
+    <filter id="drop" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="5"/></filter>
+  </defs>
+  <ellipse cx="${cx + 4}" cy="${cy + 10}" rx="94" ry="94" fill="#000" opacity="0.55" filter="url(#drop)"/>
+  ${tail(-1)}${tail(1)}
+  <circle cx="${cx}" cy="${cy}" r="96" fill="${shade(color, -0.55)}"/>
+  ${ring(44, 56, 92, 3, shade(color, 0.1), shade(color, -0.28))}
+  <circle cx="${cx}" cy="${cy}" r="58" fill="${shade(color, -0.6)}" opacity="0.6"/>
+  ${ring(32, 42, 59, 2, "#f0d374", "#a87c25")}
+  <circle cx="${cx}" cy="${cy}" r="96" fill="url(#sheen)"/>
+  <circle cx="${cx}" cy="${cy}" r="44" fill="url(#metal)"/>
+  <circle cx="${cx}" cy="${cy}" r="44" fill="none" stroke="#6b4f16" stroke-width="1.2" opacity="0.7"/>
+  <circle cx="${cx}" cy="${cy}" r="${ROSETTE.face + 1.5}" fill="#5a4212" opacity="0.6"/>
+  <circle cx="${cx}" cy="${cy}" r="${ROSETTE.face}" fill="url(#face)"/>
+</svg>`;
   return `data:image/svg+xml;base64,${btoa(svg)}`;
 }
 
@@ -87,7 +134,7 @@ function card(b: Bet | null, race: RaceResult | null, origin: string, photo: str
       backgroundImage: "linear-gradient(90deg, #070807 0%, #070807 26%, rgba(7,8,7,0.88) 44%, rgba(7,8,7,0.3) 66%, rgba(7,8,7,0.05) 100%)" }),
     h({ position: "absolute", left: 0, top: 300, width: 1200, height: 330, backgroundImage: "linear-gradient(180deg, rgba(7,8,7,0) 0%, rgba(7,8,7,0.85) 55%, #070807 75%)" }),
   ];
-  const brand = h({ position: "absolute", left: 64, top: 48, alignItems: "center", gap: 14 }, img(MARK, 44), h({ fontSize: 30, fontWeight: 600, letterSpacing: -0.8 }, "Tremor"));
+  const brand = h({ position: "absolute", left: 60, top: 46, alignItems: "center", gap: 12 }, img(MARK, 46), h({ fontSize: 27, fontWeight: 600, letterSpacing: 2.6 }, "TREMOR"));
   if (!b) return h(root, ...backdrop, brand,
     h({ position: "absolute", left: 64, top: 200, flexDirection: "column", width: 560, gap: 20 },
       h({ fontSize: 76, fontWeight: 600, letterSpacing: -3, lineHeight: 1 }, "Race the market."),
@@ -112,11 +159,11 @@ function card(b: Bet | null, race: RaceResult | null, origin: string, photo: str
     h({ fontSize: hero.size, fontWeight: 600, color: hero.color, letterSpacing: -hero.size * 0.045, lineHeight: 1.02, marginLeft: -5, whiteSpace: "nowrap" }, hero.text),
     h({ fontSize: 26, color: "#b9beb8", marginTop: 6 }, sub));
   const main = won
-    ? h({ position: "absolute", left: 52, top: 112, alignItems: "flex-start", gap: 28 },
-        h({ position: "relative", width: 200, height: 252, flexShrink: 0 },
-          img(rosette(color), 200, { position: "absolute", left: 0, top: 0, width: 200, height: 252 }),
-          h({ position: "absolute", left: 62, top: 58 }, logo(sym, b.runner?.silks ?? "", color, 76, origin))),
-        h({ marginTop: 26 }, textBlock))
+    ? h({ position: "absolute", left: 44, top: 108, alignItems: "flex-start", gap: 22 },
+        h({ position: "relative", width: ROSETTE.w, height: ROSETTE.h, flexShrink: 0, marginTop: -6 },
+          img(rosette(color), ROSETTE.w, { position: "absolute", left: 0, top: 0, width: ROSETTE.w, height: ROSETTE.h }),
+          h({ position: "absolute", left: ROSETTE.cx - 30, top: ROSETTE.cy - 30 }, logo(sym, b.runner?.silks ?? "", color, 60, origin))),
+        h({ marginTop: 34 }, textBlock))
     : h({ position: "absolute", left: 64, top: 168 }, textBlock);
   return h(root, ...backdrop, brand, main, race ? tote(b, race, origin) : null);
 }

@@ -1,4 +1,5 @@
 // Shared Tremor UI: routing, brand, number formatting and the live price charts.
+import { NAILS, SHOE, SPIKE } from "./brand";
 import { useEffect, useRef, useState, type AnchorHTMLAttributes, type ReactNode } from "react";
 import { animate, useInView, useReducedMotion } from "motion/react";
 import { LINEUP, type HorseInfo } from "../../client/derby";
@@ -40,12 +41,16 @@ export function A({ to, children, ...rest }: { to: string; children: ReactNode }
 
 // ---------- brand ----------
 
-/** The Tremor mark: a single seismic stroke inside a rounded square. */
-export function Mark({ size = 26 }: { size?: number }) {
+/** The Tremor mark: a racing horseshoe with a price spike inside it (see brand.ts). */
+export function Mark({ size = 28 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
-      <rect width="32" height="32" rx="9" fill="var(--accent)" />
-      <path d="M5 17h5l2.5-7 4 13 3-9 2 3H27" fill="none" stroke="var(--accent-ink)" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+      <mask id="tremor-nails">
+        <rect width="32" height="32" fill="#fff" />
+        {NAILS.map(([x, y, r]) => <rect key={`${x}${y}`} x={x - 0.6} y={y - 1.15} width="1.2" height="2.3" rx="0.55" fill="#000" transform={`rotate(${r} ${x} ${y})`} />)}
+      </mask>
+      <path d={SHOE} fill="var(--accent)" mask="url(#tremor-nails)" />
+      <path d={SPIKE} fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -109,24 +114,32 @@ export function formWindow(prices: PricePoint[], windowS: number, nowS = Math.fl
   const t1 = nowS, t0 = t1 - windowS;
   const pts = prices.filter((x) => x.t >= t0);
   const series = LINEUP.map((_, i) => {
-    const first = pts.find((x) => x.p[i] != null)?.p[i];
+    // start at the window's left edge from the last price before it, when there is one
+    const before = prices.filter((x) => x.t < t0 && x.t >= t0 - 300 && x.p[i] != null).pop();
+    const own = pts.filter((x) => x.p[i] != null).map((x) => ({ t: x.t, v: x.p[i]! }));
+    const s = before ? [{ t: t0, v: before.p[i]! }, ...own] : own;
+    const first = s[0]?.v;
     if (!first) return [];
-    return pts.filter((x) => x.p[i] != null).map((x) => ({ t: x.t, pct: ((x.p[i]! - first) / first) * 100 }));
+    return s.map((x) => ({ t: x.t, pct: ((x.v - first) / first) * 100 }));
   });
   const change = series.map((s) => (s.length > 1 ? s[s.length - 1].pct : null));
   const span = pts.length ? pts[pts.length - 1].t - pts[0].t : 0;
   return { t0, t1, series, change, span };
 }
 
-/** SVG path for a series; the line breaks across gaps (e.g. while the page was closed). */
+/** SVG path for a series: one unbroken line; across a gap in the samples it holds the last known price. */
 export function seriesPath(
   s: { t: number; v: number }[], t0: number, t1: number, y: (v: number) => number, W: number, step = false,
 ) {
   let d = "", prev = -Infinity, lastY = 0;
   for (const p of s) {
     const x = ((p.t - t0) / Math.max(1, t1 - t0)) * W, yy = y(p.v);
-    if (p.t - prev > 10) d += `M${x.toFixed(1)},${yy.toFixed(1)} `;
-    else d += step ? `H${x.toFixed(1)} V${yy.toFixed(1)} ` : `L${x.toFixed(1)},${yy.toFixed(1)} `;
+    if (prev === -Infinity) d += `M${x.toFixed(1)},${yy.toFixed(1)} `;
+    else if (step) d += `H${x.toFixed(1)} V${yy.toFixed(1)} `;
+    else {
+      if (p.t - prev > 2) d += `H${(((p.t - 1 - t0) / Math.max(1, t1 - t0)) * W).toFixed(1)} `;
+      d += `L${x.toFixed(1)},${yy.toFixed(1)} `;
+    }
     prev = p.t; lastY = yy;
   }
   void lastY;

@@ -74,7 +74,7 @@ a { color: inherit; }
 .chip.on { background: var(--text); color: var(--bg); border-color: var(--text); }
 
 /* brand */
-.wordmark { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; font-size: 19px; letter-spacing: -0.02em; text-decoration: none; color: var(--text); }
+.wordmark { display: inline-flex; align-items: center; gap: 9px; font-weight: 700; font-size: 17px; letter-spacing: 0.09em; text-transform: uppercase; text-decoration: none; color: var(--text); }
 .wordmark svg { display: block; }
 
 /* live indicator: a real semantic state, used only next to live data */

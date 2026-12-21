@@ -51,7 +51,11 @@ export function HeroCanvas({ prices }: { prices: PricePoint[] }) {
       const penX = narrow ? W - 16 : W - 190;
       const laneH = (H - top - bottom) / LINEUP.length;
       const now = Date.now() / 1000 - 1.05; // pen trails the newest sample, so the line never jumps
-      const pts = data.current.filter((p) => p.t >= now - WINDOW_S - 2);
+      // the window, plus the last sample before it so every line starts at the left edge
+      const all = data.current, from = now - WINDOW_S - 2;
+      let k = all.findIndex((p) => p.t >= from);
+      if (k < 0) k = all.length;
+      const pts = all.slice(Math.max(0, k - 30));
       const xOf = (t: number) => penX - ((now - t) / WINDOW_S) * penX;
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -68,7 +72,9 @@ export function HeroCanvas({ prices }: { prices: PricePoint[] }) {
       const my = mouse.current?.y ?? -1;
       LINEUP.forEach((h, i) => {
         const mid = top + laneH * i + laneH / 2;
-        const series = pts.filter((p) => p.p[i] != null).map((p) => ({ t: p.t, v: p.p[i]! }));
+        const raw = pts.filter((p) => p.p[i] != null).map((p) => ({ t: p.t, v: p.p[i]! }));
+        const before = raw.filter((p) => p.t < from).pop();
+        const series = [...(before ? [{ t: from, v: before.v }] : []), ...raw.filter((p) => p.t >= from)];
         const latest = series.length ? series[series.length - 1].v : null;
         if (latest == null) return;
         // ease the baseline and the scale toward the data so nothing snaps
@@ -86,13 +92,15 @@ export function HeroCanvas({ prices }: { prices: PricePoint[] }) {
         ctx.beginPath(); ctx.moveTo(0, mid); ctx.lineTo(penX, mid); ctx.stroke();
         ctx.setLineDash([]);
 
-        // trace, broken across gaps, held flat to the pen
+        // one unbroken trace: across a gap in the samples the last known price is held until the
+        // next one arrives, then held flat to the pen
         const path = new Path2D();
-        let prev = -Infinity;
+        let prevT = -Infinity, prevY = 0;
         for (const p of series) {
           const x = xOf(p.t), yy = y(p.v);
-          if (p.t - prev > 8) path.moveTo(x, yy); else path.lineTo(x, yy);
-          prev = p.t;
+          if (prevT === -Infinity) path.moveTo(x, yy);
+          else { if (p.t - prevT > 2) path.lineTo(xOf(p.t - 1), prevY); path.lineTo(x, yy); }
+          prevT = p.t; prevY = yy;
         }
         const penY = y(latest);
         path.lineTo(penX, penY);

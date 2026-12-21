@@ -101,9 +101,11 @@ export function useDerby(player: Player | null) {
   const lastSample = useRef(0);
 
   // Backfill the form guide from the keeper's recorded history, merged with what this browser has.
+  // Refetched every minute and whenever the tab comes back into view, so samples this browser
+  // missed (a throttled background tab, a failed read) are filled with the keeper's real ones.
   useEffect(() => {
     const ctl = new AbortController();
-    fetch(`${HISTORY_URL}?track=${TRACK.key}`, { signal: ctl.signal })
+    const backfill = () => fetch(`${HISTORY_URL}?track=${TRACK.key}`, { signal: ctl.signal })
       .then((r) => (r.ok ? r.json() : []))
       .then((pts: PricePoint[]) => {
         if (!Array.isArray(pts) || !pts.length) return;
@@ -117,7 +119,11 @@ export function useDerby(player: Player | null) {
         });
       })
       .catch(() => { /* keeper unreachable: the chart fills in live as before */ });
-    return () => ctl.abort();
+    backfill();
+    const every = setInterval(backfill, 60_000);
+    const onShow = () => { if (document.visibilityState === "visible") backfill(); };
+    document.addEventListener("visibilitychange", onShow);
+    return () => { ctl.abort(); clearInterval(every); document.removeEventListener("visibilitychange", onShow); };
   }, []);
   const historyRace = useRef<number | null>(null);
   const raceRef = useRef<RaceView | null>(null);
