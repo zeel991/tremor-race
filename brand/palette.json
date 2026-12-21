@@ -1,0 +1,38 @@
+{
+  "name": "Tremor brand palette",
+  "source": "app/src/theme.css (UI tokens), api/card.ts (share card), client/tracks.ts (runner colours)",
+  "core": {
+    "lime":     { "hex": "#c8f04b", "token": "--accent", "role": "Brand colour: the horseshoe, primary buttons, winning numbers, rising prices" },
+    "lime-ink": { "hex": "#151b06", "token": "--accent-ink", "role": "Text and icons on lime" },
+    "night":    { "hex": "#0a0b0a", "token": "--bg", "role": "Page background" },
+    "night-2":  { "hex": "#0e100f", "token": "--bg-2", "role": "Alternate background bands" },
+    "paddock":  { "hex": "#121513", "token": "--surface", "role": "Panels and cards" },
+    "paddock-2":{ "hex": "#181c1a", "token": "--surface-2", "role": "Raised panels, hover" },
+    "rail":     { "hex": "#1f2421", "token": "--surface-3", "role": "Chips, inputs, highest surface" }
+  },
+  "text": {
+    "chalk": { "hex": "#eceee9", "token": "--text", "role": "Primary text" },
+    "muted": { "hex": "#949b95", "token": "--muted", "role": "Secondary text, labels" },
+    "dim":   { "hex": "#646b65", "token": "--dim", "role": "Tertiary text, timestamps, disabled" }
+  },
+  "lines": {
+    "line":   { "value": "rgb(255 255 255 / 0.07)", "token": "--line", "role": "Hairlines and dividers" },
+    "line-2": { "value": "rgb(255 255 255 / 0.13)", "token": "--line-2", "role": "Panel borders" }
+  },
+  "signal": {
+    "up":   { "hex": "#c8f04b", "token": "--up", "role": "Price up, win, net gain (same as lime)" },
+    "down": { "hex": "#ff6f61", "token": "--down", "role": "Price down, loss" },
+    "warn": { "hex": "#f5c451", "token": "--warn", "role": "Pending, needs attention" }
+  },
+  "derby": {
+    "rosette-gold": { "hex": "#e8c766", "role": "Winner's rosette band and ribbon stripe", "metal": ["#fff4c7", "#e9c763", "#b88a2c", "#f3d77e"] },
+    "official-red": { "hex": "#ff5b45", "role": "OFFICIAL lamp on the tote board" }
+  },
+  "runners": {
+    "note": "Each runner wears its token's own colour. These belong to the tokens, not to Tremor, and only identify runners.",
+    "BTC": "#F7931A", "ETH": "#627EEA", "SOL": "#9945FF", "XRP": "#4E9BFF", "SUI": "#6FBCF0", "HYPE": "#50D2C1",
+    "BONK": "#FF5C00", "WIF": "#C49A6C", "PEPE": "#4C9A2A", "DOGE": "#C2A633", "FART": "#E8618C", "PENGU": "#7AB8FF",
+    "JUP": "#19C37D", "JTO": "#8FD3C4", "RAY": "#C200FB", "PYTH": "#B58CFF", "DRIFT": "#E5C07B",
+    "AAPL": "#D9D9D9", "NVDA": "#76B900", "TSLA": "#E82127", "GOLD": "#E3B341", "SILVER": "#B8C2CC"
+  }
+}
