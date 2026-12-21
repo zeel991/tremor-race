@@ -1,5 +1,5 @@
 // Shared Tremor UI: routing, brand, number formatting and the live price charts.
-import { NAILS, SHOE, SPIKE } from "./brand";
+import { NAILS, SHOE } from "./brand";
 import { useEffect, useRef, useState, type AnchorHTMLAttributes, type ReactNode } from "react";
 import { animate, useInView, useReducedMotion } from "motion/react";
 import { LINEUP, type HorseInfo } from "../../client/derby";
@@ -41,7 +41,7 @@ export function A({ to, children, ...rest }: { to: string; children: ReactNode }
 
 // ---------- brand ----------
 
-/** The Tremor mark: a racing horseshoe with a price spike inside it (see brand.ts). */
+/** The Tremor mark: a racing horseshoe (see brand.ts). */
 export function Mark({ size = 28 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
@@ -50,7 +50,6 @@ export function Mark({ size = 28 }: { size?: number }) {
         {NAILS.map(([x, y, r]) => <rect key={`${x}${y}`} x={x - 0.6} y={y - 1.15} width="1.2" height="2.3" rx="0.55" fill="#000" transform={`rotate(${r} ${x} ${y})`} />)}
       </mask>
       <path d={SHOE} fill="var(--accent)" mask="url(#tremor-nails)" />
-      <path d={SPIKE} fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
