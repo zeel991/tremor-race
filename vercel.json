@@ -1,6 +1,52 @@
 {
   "buildCommand": "npm run build:app",
   "outputDirectory": "app/dist",
+  "redirects": [
+    {
+      "source": "/play",
+      "has": [
+        {
+          "type": "host",
+          "value": "tremor.in"
+        }
+      ],
+      "destination": "https://race.tremor.in/",
+      "permanent": false
+    },
+    {
+      "source": "/play/:track",
+      "has": [
+        {
+          "type": "host",
+          "value": "tremor.in"
+        }
+      ],
+      "destination": "https://race.tremor.in/:track",
+      "permanent": false
+    },
+    {
+      "source": "/portfolio",
+      "has": [
+        {
+          "type": "host",
+          "value": "tremor.in"
+        }
+      ],
+      "destination": "https://race.tremor.in/portfolio",
+      "permanent": false
+    },
+    {
+      "source": "/portfolio/:addr",
+      "has": [
+        {
+          "type": "host",
+          "value": "tremor.in"
+        }
+      ],
+      "destination": "https://race.tremor.in/portfolio/:addr",
+      "permanent": false
+    }
+  ],
   "rewrites": [
     {
       "source": "/w/:r/:p/:h",

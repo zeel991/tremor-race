@@ -1,3 +1,4 @@
+import { raceUrl } from "./ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useWallet } from "@solana/wallet-adapter-react";
@@ -189,7 +190,7 @@ function TrackTabs({ now }: { now: number }) {
           : t.marketHours ? "Closed" : "Next race soon";
         const on = t.id === TRACK.id;
         return (
-          <A key={t.key} to={`/play/${t.key}`} className={`track ${on ? "on" : ""}`} aria-current={on ? "page" : undefined}>
+          <A key={t.key} to={raceUrl(`/${t.key}`)} className={`track ${on ? "on" : ""}`} aria-current={on ? "page" : undefined}>
             {on && <motion.span layoutId="track-on" className="track-bg" transition={SPRING} />}
             <span className="track-glyphs">{t.runners.slice(0, 4).map((h, i) => <Glyph key={h.symbol} i={i} h={h} size={20} />)}</span>
             <span className="track-txt">
@@ -221,7 +222,7 @@ function TopBar({ d, phase, now }: { d: ReturnType<typeof useDerby>; phase: Phas
         <span className="pill-bar" style={{ transform: `scaleX(${Math.max(0, Math.min(1, progress))})` }} />
       </div>
       <div className="topbar-r">
-        {player && <A to="/portfolio" className="btn sm ghost rec-link">Your record</A>}
+        {player && <A to={raceUrl("/portfolio")} className="btn sm ghost rec-link">Your record</A>}
         <button className="btn icon ghost" aria-label={sound ? "Mute sound" : "Turn sound on"} onClick={() => { setSound(!sound); setSoundState(!sound); }}>
           {sound ? <SpeakerHigh size={18} /> : <SpeakerSlash size={18} />}
         </button>

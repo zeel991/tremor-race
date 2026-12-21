@@ -8,7 +8,7 @@ import { BASE_RPC, ER_RPC, TRACKS, fmtSol, makeProgram, racePda, vaultPda, ticke
 import { playerHistory, summarize, ticketRecord, type Bet } from "../../client/history";
 import { usePlayer } from "./Root";
 import { WalletButton } from "./App";
-import { A, Glyph, Wordmark } from "./ui";
+import { A, Glyph, Wordmark, SITE_ORIGIN, raceUrl } from "./ui";
 import { sfx } from "./sound";
 import "./app.css";
 import "./portfolio.css";
@@ -19,7 +19,7 @@ const sol = (l: bigint) => fmtSol(l < 0n ? -l : l);
 const signed = (l: bigint) => `${l > 0n ? "+" : l < 0n ? "-" : ""}${sol(l)}`;
 const mult = (b: Bet) => (b.stake > 0n ? Number((b.payout * 100n) / b.stake) / 100 : 0);
 const pct = (ppm: number) => `${ppm >= 0 ? "+" : ""}${(ppm / 10_000).toFixed(3)}%`;
-const shareUrl = (b: Bet) => `${location.origin}/w/${b.raceId}/${b.player}/${b.horse}`;
+const shareUrl = (b: Bet) => `${SITE_ORIGIN}/w/${b.raceId}/${b.player}/${b.horse}`;
 export function shareOnX(b: Bet) {
   const who = b.runner?.symbol ?? "my runner";
   const text = `Backed ${who} in Tremor race #${b.raceId} and took ${fmtSol(b.payout)} SOL (${mult(b).toFixed(2)}x). The market is the racetrack.`;
@@ -107,8 +107,8 @@ export function Portfolio({ address: given }: { address?: string }) {
       <header className="topbar">
         <Wordmark />
         <nav className="pf-nav">
-          <A to="/play">Races</A>
-          <A to="/portfolio" aria-current={own || !given ? "page" : undefined}>Your record</A>
+          <A to={raceUrl("/")}>Races</A>
+          <A to={raceUrl("/portfolio")} aria-current={own || !given ? "page" : undefined}>Your record</A>
         </nav>
         <div className="topbar-r"><WalletButton /></div>
       </header>
@@ -150,7 +150,7 @@ export function Portfolio({ address: given }: { address?: string }) {
         <div className="card pf-empty">
           <h2>No tickets yet</h2>
           <p className="muted">{own ? "Back a runner in the next race and it shows up here." : "This wallet has not backed a runner yet."}</p>
-          <A to="/play" className="btn primary">Go to the races</A>
+          <A to={raceUrl("/")} className="btn primary">Go to the races</A>
         </div>
       )}
 
@@ -327,12 +327,12 @@ export function WinPage({ raceId, player, horse }: { raceId: number; player: str
     <div className="app pf">
       <header className="topbar">
         <Wordmark />
-        <nav className="pf-nav"><A to="/play">Races</A><A to="/portfolio">Your record</A></nav>
+        <nav className="pf-nav"><A to={raceUrl("/")}>Races</A><A to={raceUrl("/portfolio")}>Your record</A></nav>
         <div className="topbar-r"><WalletButton /></div>
       </header>
       <section className="win-wrap">
         {b === undefined && <div className="win-card skel" aria-busy="true" />}
-        {b === null && <div className="card pf-empty"><h2>Ticket not found</h2><p className="muted">This link does not match a Tremor ticket on Solana devnet.</p><A to="/play" className="btn primary">Go to the races</A></div>}
+        {b === null && <div className="card pf-empty"><h2>Ticket not found</h2><p className="muted">This link does not match a Tremor ticket on Solana devnet.</p><A to={raceUrl("/")} className="btn primary">Go to the races</A></div>}
         {b && (
           <div className={`win-card r-${b.result}`} style={{ ["--c" as string]: b.runner?.color ?? "var(--accent)" }}>
             <div className="win-top"><span className="muted small">{track?.name ?? "Tremor"} · Race #{b.raceId}</span><span className="dim small num">{short(b.player)}</span></div>
@@ -351,8 +351,8 @@ export function WinPage({ raceId, player, horse }: { raceId: number; player: str
           </div>
         )}
         <div className="win-cta">
-          <A to={`/play/${track?.key ?? ""}`} className="btn primary">Back a runner in the next race</A>
-          <A to={`/portfolio/${player}`} className="btn ghost">See {short(player)}'s record</A>
+          <A to={raceUrl(`/${track?.key ?? ""}`)} className="btn primary">Back a runner in the next race</A>
+          <A to={raceUrl(`/portfolio/${player}`)} className="btn ghost">See {short(player)}'s record</A>
           {b?.result === "won" && <button className="btn ghost" onClick={() => shareOnX(b)}><XLogo size={15} /> Share</button>}
         </div>
       </section>

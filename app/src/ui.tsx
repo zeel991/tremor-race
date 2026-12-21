@@ -5,7 +5,20 @@ import { animate, useInView, useReducedMotion } from "motion/react";
 import { LINEUP, type HorseInfo } from "../../client/derby";
 import type { PricePoint, RaceView } from "./useDerby";
 
-// ---------- routing (two pages, no router dependency) ----------
+// ---------- routing (no router dependency) ----------
+// The race app lives on race.<site> (race.tremor.in); the landing page and share links on the site itself.
+// Locally, 127.0.0.1 / localhost is the site and race.localhost the race app (same dev server).
+const HOST = window.location.hostname;
+export const ON_RACE = HOST.startsWith("race.");
+const SITE_HOST = ON_RACE ? HOST.slice(5) : HOST.replace(/^www\./, "");
+const RACE_HOST = /^(127\.0\.0\.1|localhost)$/.test(SITE_HOST) ? "race.localhost" : `race.${SITE_HOST}`;
+const PORT = window.location.port ? `:${window.location.port}` : "";
+export const SITE_ORIGIN = `${window.location.protocol}//${SITE_HOST}${PORT}`;
+export const RACE_ORIGIN = `${window.location.protocol}//${RACE_HOST}${PORT}`;
+/** A path in the race app ("/", "/memes", "/portfolio"), absolute when we are on the main site. */
+export const raceUrl = (path = "/") => (ON_RACE ? path : RACE_ORIGIN + path);
+/** A path on the main site, absolute when we are in the race app. */
+export const siteUrl = (path = "/") => (ON_RACE ? SITE_ORIGIN + path : path);
 
 export function useRoute() {
   const [path, setPath] = useState(window.location.pathname);
@@ -56,7 +69,7 @@ export function Mark({ size = 28 }: { size?: number }) {
 
 export function Wordmark() {
   return (
-    <A to="/" className="wordmark" aria-label="Tremor home">
+    <A to={siteUrl("/")} className="wordmark" aria-label="Tremor home">
       <Mark /> Tremor
     </A>
   );

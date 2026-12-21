@@ -7,6 +7,7 @@ import { LINEUP, PROGRAM_ID, fmtSol, feedToNumber } from "../../../client/derby"
 import { useDerby } from "../useDerby";
 import {
   A, Wordmark, Glyph, CountUp, formWindow, fmtPrice, fmtClock, pctLabel, phaseOf, useNow, type Phase,
+  raceUrl,
 } from "../ui";
 import { HeroCanvas } from "./HeroCanvas";
 import "./landing.css";
@@ -60,7 +61,7 @@ export function Landing() {
             <a href="#why">Why onchain</a>
             <a href="#rules">Rules</a>
           </div>
-          <A to="/play" className="btn primary sm">Play now <ArrowRight size={15} weight="bold" /></A>
+          <A to={raceUrl("/")} className="btn primary sm">Play now <ArrowRight size={15} weight="bold" /></A>
         </div>
       </nav>
 
@@ -76,7 +77,7 @@ export function Landing() {
             Six tokens race for sixty seconds on live prices. Back one with SOL. The biggest move takes the pot.
           </motion.p>
           <motion.div className="hero-ctas" {...rise(0.65)}>
-            <A to="/play" className="btn primary lg">Play now <ArrowRight size={17} weight="bold" /></A>
+            <A to={raceUrl("/")} className="btn primary lg">Play now <ArrowRight size={17} weight="bold" /></A>
             <a href="#how" className="btn ghost lg">How it works</a>
           </motion.div>
           <motion.div className="race-strip" {...rise(0.8)}>
@@ -205,7 +206,7 @@ export function Landing() {
         <div className="final-clock num">
           {phase === "betting" && r ? fmtClock(r.betCloseTs - now) : phase === "running" && r ? fmtClock(r.endTs - now) : <Timer size={72} weight="thin" />}
         </div>
-        <A to="/play" className="btn primary">Play now <ArrowRight size={16} weight="bold" /></A>
+        <A to={raceUrl("/")} className="btn primary">Play now <ArrowRight size={16} weight="bold" /></A>
       </section>
 
       <footer className="foot wrap">
