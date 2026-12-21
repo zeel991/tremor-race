@@ -1,5 +1,14 @@
 {
   "buildCommand": "npm run build:app",
   "outputDirectory": "app/dist",
-  "rewrites": [{ "source": "/((?!tokens/|assets/|favicon).*)", "destination": "/index.html" }]
+  "rewrites": [
+    {
+      "source": "/w/:r/:p/:h",
+      "destination": "/api/share?r=:r&p=:p&h=:h"
+    },
+    {
+      "source": "/((?!tokens/|assets/|favicon|api/).*)",
+      "destination": "/index.html"
+    }
+  ]
 }

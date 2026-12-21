@@ -5,6 +5,7 @@ import type { Wallet } from "@coral-xyz/anchor";
 import { TRACKS, setTrack } from "../../client/derby";
 import { BASE_RPC, BASE_WS } from "../../client/derby";
 import { App } from "./App";
+import { Portfolio, WinPage } from "./Portfolio";
 import { Landing } from "./landing/Landing";
 import { useRoute } from "./ui";
 import { PrivyShell, usePrivyPlayer } from "./privy";
@@ -61,8 +62,12 @@ function PlayerProvider({ children }: { children: ReactNode }) {
 function Page() {
   const path = useRoute();
   useEffect(() => {
+    if (path.startsWith("/portfolio") || path.startsWith("/w/")) return; // those pages title themselves
     document.title = path.startsWith("/play") ? "Play · Tremor" : "Tremor: race the market, live";
   }, [path]);
+  const parts = path.split("/").filter(Boolean);
+  if (parts[0] === "portfolio") return <Portfolio key={parts[1] ?? "me"} address={parts[1]} />;
+  if (parts[0] === "w" && parts.length === 4) return <WinPage raceId={Number(parts[1])} player={parts[2]} horse={Number(parts[3])} />;
   if (!path.startsWith("/play")) { setTrack(TRACKS[0].id); return <Landing />; }
   // /play/<track>: pick the basket before rendering, and remount the game page per track
   const key = path.split("/")[2];

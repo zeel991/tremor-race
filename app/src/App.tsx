@@ -221,6 +221,7 @@ function TopBar({ d, phase, now }: { d: ReturnType<typeof useDerby>; phase: Phas
         <span className="pill-bar" style={{ transform: `scaleX(${Math.max(0, Math.min(1, progress))})` }} />
       </div>
       <div className="topbar-r">
+        {player && <A to="/portfolio" className="btn sm ghost rec-link">Your record</A>}
         <button className="btn icon ghost" aria-label={sound ? "Mute sound" : "Turn sound on"} onClick={() => { setSound(!sound); setSoundState(!sound); }}>
           {sound ? <SpeakerHigh size={18} /> : <SpeakerSlash size={18} />}
         </button>
@@ -241,7 +242,7 @@ const PHASE_NAME: Record<Phase, string> = {
   loading: "Connecting", betting: "Betting open", gates: "Loading gates", running: "Racing", finished: "Finished", cancelled: "Cancelled",
 };
 
-function WalletButton() {
+export function WalletButton() {
   const { wallets, select, connected, connecting, publicKey, disconnect } = useWallet();
   const { player, useBurner, dropBurner } = usePlayer();
   const privy = usePrivyPlayer();
