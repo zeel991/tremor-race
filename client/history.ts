@@ -12,6 +12,7 @@ const DISC = {
   betPlaced: [88, 88, 145, 226, 126, 206, 32, 0],
   claimed: [217, 192, 123, 72, 108, 150, 248, 33],
   race: [114, 93, 186, 119, 99, 123, 162, 192],
+  raceFinished: [39, 45, 229, 137, 128, 191, 40, 31],
 };
 
 export type Result = "won" | "lost" | "refunded" | "pending";
@@ -256,4 +257,30 @@ export function summarize(bets: Bet[]): Summary {
     staked, returned, net: returned - staked,
     unclaimed: done.filter((b) => !b.claimed).reduce((s, b) => s + b.payout, 0n), best,
   };
+}
+
+export interface RaceResult { changePpm: number[]; winnerMask: number; }
+/**
+ * Every runner's move and the winner(s) of a settled race. Read from the race account while it
+ * exists, otherwise from the RaceFinished event of finish_race, which runs on the rollup and stays
+ * in its history after the account on Solana is closed. Null for a race that never finished.
+ */
+export async function raceResult(rpc: string, erRpc: string, raceId: number): Promise<RaceResult | null> {
+  const acct = (await readRaces(rpc, erRpc, [raceId])).get(raceId);
+  if (acct?.status === "finished") return { changePpm: acct.changePpm, winnerMask: acct.winnerMask };
+  if (acct && acct.status !== "running") return null;
+  const [sigs] = await rpcBatch<{ signature: string; err: unknown }[]>(erRpc, [{ method: "getSignaturesForAddress", params: [racePda(raceId).toBase58(), { limit: 8 }] }]);
+  const ok = (sigs ?? []).filter((s) => !s.err).map((s) => s.signature);
+  const txs = await rpcBatch<Tx>(erRpc, ok.map((sig) => ({ method: "getTransaction", params: [sig, TX_OPTS] })));
+  for (const tx of txs) {
+    for (const l of tx?.meta?.logMessages ?? []) {
+      if (!l.startsWith("Program data: ")) continue;
+      const d = b64(l.slice(14));
+      if (d.length < 65 || !same(d, DISC.raceFinished)) continue;
+      const v = new DataView(d.buffer, d.byteOffset, d.byteLength);
+      if (Number(v.getBigUint64(8, true)) !== raceId) continue;
+      return { winnerMask: d[16], changePpm: Array.from({ length: 6 }, (_, k) => Number(v.getBigInt64(17 + k * 8, true))) };
+    }
+  }
+  return null;
 }

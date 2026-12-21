@@ -1,6 +1,6 @@
 // Shared by the share page and its preview image: one ticket's result, read from chain.
 import { PublicKey } from "@solana/web3.js";
-import { ticketRecord, type Bet } from "../client/history.js";
+import { ticketRecord, raceResult, type Bet, type RaceResult } from "../client/history.js";
 import { TRACKS } from "../client/tracks.js";
 
 const BASE_RPC = "https://rpc.magicblock.app/devnet";
@@ -14,6 +14,11 @@ export function parse(url: URL): { raceId: number; player: string; horse: number
 }
 
 export const lookup = (q: { raceId: number; player: string; horse: number }) => ticketRecord(BASE_RPC, ER_RPC, q.raceId, q.player, q.horse);
+/** The ticket plus the whole field's result, fetched together. */
+export const lookupWithRace = async (q: { raceId: number; player: string; horse: number }): Promise<{ bet: Bet | null; race: RaceResult | null }> => {
+  const [bet, race] = await Promise.all([lookup(q).catch(() => null), raceResult(BASE_RPC, ER_RPC, q.raceId).catch(() => null)]);
+  return { bet, race };
+};
 
 const LAMPORTS = 1e9;
 export const sol = (l: bigint) => {
