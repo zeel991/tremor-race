@@ -13,7 +13,7 @@ const LOGO: Record<string, string> = {
   PEPE: "pepe.jpeg", DOGE: "doge.png", FART: "fartcoin.jpg", PENGU: "pengu.png", JUP: "jup.png", JTO: "jto.png", RAY: "ray.jpg",
   PYTH: "pyth.png", DRIFT: "drift.png", AAPL: "apple.svg", NVDA: "nvidia.svg", TSLA: "tesla.svg",
 };
-const C = { bg: "#0b0c0b", panel: "#121412", lane: "#1a1d1a", text: "#eceee9", muted: "#959c96", dim: "#5d635e", bar: "#3b403c", up: "#c8f04b", down: "#ff6f61", ink: "#151b06" };
+const C = { bg: "#0b0c0b", panel: "#121412", lane: "#1a1d1a", text: "#eceee9", muted: "#959c96", dim: "#7a817b", bar: "#3b403c", up: "#c8f04b", down: "#ff6f61", ink: "#151b06" };
 const MARK = `data:image/svg+xml;base64,${btoa(markSvg(C.up, 64))}`;
 
 const font = (f: string) => readFile(new URL(`./_fonts/${f}`, import.meta.url));
@@ -121,7 +121,7 @@ function tote(b: Bet, race: RaceResult, origin: string): Node {
   };
   return h({ position: "absolute", left: 56, right: 56, bottom: 40, height: 96, background: "#0a0b09", border: "2px solid #242822", borderRadius: 14, overflow: "hidden" },
     h({ width: 156, flexShrink: 0, alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 4 },
-      h({ ...mono(22, 700), color: "#ff5b45", letterSpacing: 3 }, "OFFICIAL"),
+      h({ ...mono(22, 700), color: C.down, letterSpacing: 3 }, "OFFICIAL"),
       h({ fontSize: 17, color: C.dim }, `${track?.name ?? ""} track`)),
     ...cells.map(cell));
 }

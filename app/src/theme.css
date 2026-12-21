@@ -4,7 +4,6 @@
    Accent: one lime, used for primary actions, "up" moves and live state. Token colours are data colours only. */
 :root {
   --bg: #0a0b0a;
-  --bg-2: #0e100f;
   --surface: #121513;
   --surface-2: #181c1a;
   --surface-3: #1f2421;
@@ -12,13 +11,13 @@
   --line-2: rgb(255 255 255 / 0.13);
   --text: #eceee9;
   --muted: #949b95;
-  --dim: #646b65;
+  --dim: #7a817b;
   --accent: #c8f04b;
   --accent-ink: #151b06;
   --accent-soft: rgb(200 240 75 / 0.12);
   --up: #c8f04b;
   --down: #ff6f61;
-  --warn: #f5c451;
+  --warn: #f59e3b;
   --r-panel: 16px;
   --r-tile: 12px;
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
