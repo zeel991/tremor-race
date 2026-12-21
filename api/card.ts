@@ -39,63 +39,86 @@ function logo(sym: string, silks: string, color: string, size: number, origin: s
     file ? img(`${origin}/tokens/${file}`, svg ? Math.round(size * 0.56) : size) : h({ fontSize: size * 0.42, fontWeight: 600, color }, silks));
 }
 
-/** The field in finishing order, each move as a bar from a shared zero line. */
-function board(b: Bet, race: RaceResult | null, origin: string): Node {
-  const track = TRACKS.find((t) => t.id === b.trackId);
-  const runners = (track?.runners ?? []).map((r, i) => ({ ...r, i, ppm: race?.changePpm[i] ?? null, won: !!race && ((race.winnerMask >> i) & 1) === 1 }));
-  const ranked = race ? [...runners].sort((x, y) => (y.ppm ?? 0) - (x.ppm ?? 0)) : runners;
-  const W = 150;
-  const pos = Math.max(0, ...runners.map((r) => r.ppm ?? 0)), neg = Math.max(0, ...runners.map((r) => -(r.ppm ?? 0)));
-  const span = pos + neg || 1, zero = (neg / span) * W;
-  const lane = (r: (typeof runners)[number], k: number): Node => {
-    const mine = r.i === b.horse;
-    const len = r.ppm === null ? 0 : Math.max(4, (Math.abs(r.ppm) / span) * W);
-    const left = r.ppm !== null && r.ppm < 0 ? zero - len : zero;
-    return h({ alignItems: "center", height: 66, padding: "0 16px", borderRadius: 14, background: mine ? C.lane : "transparent", gap: 14 },
-      h({ ...mono(22, 700), width: 40, color: r.won ? C.up : mine ? C.text : C.dim }, race ? ordinal(k + 1) : ""),
-      logo(r.symbol, r.silks, r.color, 40, origin),
-      h({ fontSize: 26, fontWeight: 600, width: 100, color: mine ? C.text : C.muted }, r.symbol),
-      race ? h({ position: "relative", width: W, height: 66 },
-        h({ position: "absolute", left: zero, top: 12, width: 2, height: 42, background: C.bar }),
-        h({ position: "absolute", left, top: 26, width: len, height: 14, borderRadius: 7, background: mine ? r.color : C.bar })) : null,
-      race ? h({ ...mono(22), width: 104, justifyContent: "flex-end", color: mine ? C.text : C.muted }, pct(r.ppm ?? 0)) : null);
-  };
-  return h({ flexDirection: "column", width: 560, flexShrink: 0, padding: "24px 12px 12px", background: C.panel, borderRadius: 22 },
-    h({ justifyContent: "space-between", padding: "0 16px 12px", fontSize: 22, color: C.muted },
-      h({}, race ? "Result after 60 seconds" : "The field"), h({ color: C.dim }, track ? `${track.name} track` : "")),
-    ...ranked.map(lane));
+const PHOTO = readFile(new URL("./_img/race.jpg", import.meta.url)).then((b) => `data:image/jpeg;base64,${b.toString("base64")}`);
+const GOLD = "#e8c766";
+
+/** A winner's rosette in the runner's colours: pleated ring, gold band, two ribbon tails. */
+function rosette(color: string): string {
+  const pleats = Array.from({ length: 30 }, (_, i) => {
+    const a = (i / 30) * Math.PI * 2;
+    return `<circle cx="${(100 + Math.cos(a) * 76).toFixed(1)}" cy="${(96 + Math.sin(a) * 76).toFixed(1)}" r="17" fill="${color}" stroke="rgba(0,0,0,0.28)" stroke-width="2"/>`;
+  }).join("");
+  const tail = (d: string) => `<path d="${d}" fill="${color}" stroke="${GOLD}" stroke-width="3" stroke-linejoin="round"/>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="252" viewBox="0 0 200 252">
+    ${tail("M66 120 L104 128 L84 248 L68 230 L48 244 Z")}${tail("M134 120 L96 128 L116 248 L132 230 L152 244 Z")}
+    ${pleats}<circle cx="100" cy="96" r="78" fill="${color}"/><circle cx="100" cy="96" r="78" fill="rgba(0,0,0,0.14)"/>
+    <circle cx="100" cy="96" r="64" fill="${GOLD}"/><circle cx="100" cy="96" r="55" fill="#111311"/></svg>`;
+  return `data:image/svg+xml;base64,${btoa(svg)}`;
 }
 
-function card(b: Bet | null, race: RaceResult | null, origin: string): Node {
-  const root = { width: 1200, height: 630, boxSizing: "border-box", background: C.bg, color: C.text, fontFamily: "Geist", fontWeight: 400 };
-  if (!b) return h({ ...root, flexDirection: "column", justifyContent: "center", padding: "0 96px", gap: 28 },
-    h({ alignItems: "center", gap: 18 }, img(MARK, 72), h({ fontSize: 56, fontWeight: 600, letterSpacing: -1.5 }, "Tremor")),
-    h({ fontSize: 40, color: C.muted, maxWidth: 760, lineHeight: 1.3 }, "Six tokens race for sixty seconds on live prices. Back one, and the biggest move takes the pot."));
+/** The tote board: OFFICIAL lamp, the first three home, and the backed runner if it missed the frame. */
+function tote(b: Bet, race: RaceResult, origin: string): Node {
+  const track = TRACKS.find((t) => t.id === b.trackId);
+  const field = (track?.runners ?? []).map((r, i) => ({ r, i, ppm: race.changePpm[i] })).sort((x, y) => y.ppm - x.ppm);
+  const cells = field.slice(0, 3).map((f, k) => ({ ...f, k }));
+  const mineAt = field.findIndex((f) => f.i === b.horse);
+  if (mineAt > 2) cells.push({ ...field[mineAt], k: mineAt });
+  const cell = (c: (typeof cells)[number]) => {
+    const mine = c.i === b.horse;
+    return h({ flex: 1, alignItems: "center", gap: 12, padding: "0 16px", borderLeft: "2px solid #242822", background: mine ? "#171b15" : "transparent" },
+      h({ ...mono(21, 700), color: c.k === 0 ? C.up : C.muted, width: 40, flexShrink: 0 }, ordinal(c.k + 1)),
+      logo(c.r.symbol, c.r.silks, c.r.color, 36, origin),
+      h({ flexDirection: "column", gap: 2 },
+        h({ fontSize: 24, fontWeight: 600, color: mine ? C.text : "#c9cdc7" }, c.r.symbol),
+        h({ ...mono(19), color: c.ppm >= 0 ? C.up : C.down }, pct(c.ppm))));
+  };
+  return h({ position: "absolute", left: 56, right: 56, bottom: 40, height: 96, background: "#0a0b09", border: "2px solid #242822", borderRadius: 14, overflow: "hidden" },
+    h({ width: 156, flexShrink: 0, alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 4 },
+      h({ ...mono(22, 700), color: "#ff5b45", letterSpacing: 3 }, "OFFICIAL"),
+      h({ fontSize: 17, color: C.dim }, `${track?.name ?? ""} track`)),
+    ...cells.map(cell));
+}
+
+function card(b: Bet | null, race: RaceResult | null, origin: string, photo: string): Node {
+  const root = { width: 1200, height: 630, boxSizing: "border-box", background: C.bg, color: C.text, fontFamily: "Geist", fontWeight: 400, position: "relative" };
+  const backdrop = [
+    img(photo, 960, { position: "absolute", left: 260, top: 0, width: 960, height: 503 }),
+    h({ position: "absolute", left: 0, top: 0, width: 1200, height: 630,
+      backgroundImage: "linear-gradient(90deg, #070807 0%, #070807 26%, rgba(7,8,7,0.88) 44%, rgba(7,8,7,0.3) 66%, rgba(7,8,7,0.05) 100%)" }),
+    h({ position: "absolute", left: 0, top: 300, width: 1200, height: 330, backgroundImage: "linear-gradient(180deg, rgba(7,8,7,0) 0%, rgba(7,8,7,0.85) 55%, #070807 75%)" }),
+  ];
+  const brand = h({ position: "absolute", left: 64, top: 48, alignItems: "center", gap: 14 }, img(MARK, 44), h({ fontSize: 30, fontWeight: 600, letterSpacing: -0.8 }, "Tremor"));
+  if (!b) return h(root, ...backdrop, brand,
+    h({ position: "absolute", left: 64, top: 200, flexDirection: "column", width: 560, gap: 20 },
+      h({ fontSize: 76, fontWeight: 600, letterSpacing: -3, lineHeight: 1 }, "Race the market."),
+      h({ fontSize: 32, color: C.muted, lineHeight: 1.3 }, "Six tokens run for sixty seconds on live prices. Back one, and the biggest move takes the pot.")));
 
   const sym = b.runner?.symbol ?? "a runner";
+  const color = b.runner?.color ?? C.up;
+  const won = b.result === "won";
+  const winnerIdx = race ? race.changePpm.indexOf(Math.max(...race.changePpm.slice(0, TRACKS.find((t) => t.id === b.trackId)?.runners.length ?? 6))) : -1;
+  const winnerSym = winnerIdx >= 0 ? TRACKS.find((t) => t.id === b.trackId)?.runners[winnerIdx]?.symbol : null;
   const rank = race ? [...race.changePpm].sort((x, y) => y - x).indexOf(race.changePpm[b.horse]) + 1 : 0;
-  const hero =
-    b.result === "won" ? { text: `${mult(b).toFixed(2)}x`, color: C.up, size: 176 }
-    : b.result === "lost" ? { text: `-${sol(b.stake)} SOL`, color: C.down, size: 100 }
-    : b.result === "refunded" ? { text: "Refunded", color: C.text, size: 100 }
-    : { text: "Racing", color: C.text, size: 112 };
-  const line1 =
-    b.result === "won" ? `Backed ${sym} and won` : b.result === "lost" ? `Backed ${sym}${rank && race ? `, finished ${ordinal(rank)}` : ""}`
-    : b.result === "refunded" ? "Every ticket paid back" : `Backed ${sym}`;
-  const line2 =
-    b.result === "won" ? `${sol(b.payout)} SOL from a ${sol(b.stake)} SOL ticket` : b.result === "lost" ? "Not this time"
-    : b.result === "refunded" ? `${sol(b.stake)} SOL returned on ${sym}` : `${sol(b.stake)} SOL ticket`;
+  const kicker = won ? `${sym} wins race ${b.raceId}` : winnerSym && b.result === "lost" ? `${winnerSym} won race ${b.raceId}` : `Race ${b.raceId}`;
+  const hero = won ? { text: `${mult(b).toFixed(2)}x`, color: C.up, size: 136 }
+    : b.result === "lost" ? { text: `-${sol(b.stake)} SOL`, color: C.down, size: 96 }
+    : { text: b.result === "refunded" ? "Refunded" : "Racing", color: C.text, size: 104 };
+  const sub = won ? `Backed for ${sol(b.stake)} SOL, paid ${sol(b.payout)} SOL`
+    : b.result === "lost" ? `Backed ${sym}${rank ? `, finished ${ordinal(rank)}` : ""}`
+    : b.result === "refunded" ? `Every ticket paid back, ${sol(b.stake)} SOL on ${sym}` : `${sol(b.stake)} SOL on ${sym}`;
 
-  return h({ ...root, padding: "52px 56px 52px 72px", justifyContent: "space-between", alignItems: "center" },
-    h({ flexDirection: "column", justifyContent: "space-between", height: "100%", width: 460 },
-      h({ alignItems: "center", gap: 14 }, img(MARK, 46), h({ fontSize: 32, fontWeight: 600, letterSpacing: -0.8 }, "Tremor")),
-      h({ flexDirection: "column" },
-        h({ fontSize: 26, color: C.muted, marginBottom: 6 }, `Race ${b.raceId}`),
-        h({ fontSize: hero.size, fontWeight: 600, color: hero.color, letterSpacing: -hero.size * 0.045, lineHeight: 1, marginLeft: -6, whiteSpace: "nowrap" }, hero.text),
-        h({ fontSize: 34, fontWeight: 600, marginTop: 22, letterSpacing: -0.5 }, line1),
-        h({ fontSize: 28, color: C.muted, marginTop: 8 }, line2)),
-      h({ ...mono(20), color: C.dim }, "tremor.in  /  settled on Solana")),
-    board(b, race, origin));
+  const textBlock = h({ flexDirection: "column", width: 520 },
+    h({ fontSize: 34, fontWeight: 600, letterSpacing: -0.6 }, kicker),
+    h({ fontSize: hero.size, fontWeight: 600, color: hero.color, letterSpacing: -hero.size * 0.045, lineHeight: 1.02, marginLeft: -5, whiteSpace: "nowrap" }, hero.text),
+    h({ fontSize: 26, color: "#b9beb8", marginTop: 6 }, sub));
+  const main = won
+    ? h({ position: "absolute", left: 52, top: 112, alignItems: "flex-start", gap: 28 },
+        h({ position: "relative", width: 200, height: 252, flexShrink: 0 },
+          img(rosette(color), 200, { position: "absolute", left: 0, top: 0, width: 200, height: 252 }),
+          h({ position: "absolute", left: 62, top: 58 }, logo(sym, b.runner?.silks ?? "", color, 76, origin))),
+        h({ marginTop: 26 }, textBlock))
+    : h({ position: "absolute", left: 64, top: 168 }, textBlock);
+  return h(root, ...backdrop, brand, main, race ? tote(b, race, origin) : null);
 }
 
 export async function GET(req: Request): Promise<Response> {
@@ -103,7 +126,7 @@ export async function GET(req: Request): Promise<Response> {
   const q = parse(url);
   const { bet, race } = q ? await lookupWithRace(q) : { bet: null, race: null };
   const final = !!bet && (bet.claimed || bet.result === "lost") && (!!race || bet.result === "refunded");
-  return new ImageResponse(card(bet, race, url.origin) as unknown as ConstructorParameters<typeof ImageResponse>[0], {
+  return new ImageResponse(card(bet, race, url.origin, await PHOTO) as unknown as ConstructorParameters<typeof ImageResponse>[0], {
     width: 1200, height: 630, fonts: await FONTS,
     headers: { "cache-control": final ? "public, max-age=3600, s-maxage=31536000, immutable" : "public, max-age=60, s-maxage=60" },
   });
