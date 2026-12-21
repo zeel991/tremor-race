@@ -141,12 +141,20 @@ function loadBots(n: number): Keypair[] {
   writeFileSync(BOTS_FILE, JSON.stringify(saved));
   return saved.slice(0, n).map((s) => Keypair.fromSecretKey(Uint8Array.from(s)));
 }
+// Devnet SOL only comes from faucets, so the bots live on what the keeper can spare: it always keeps
+// KEEPER_RESERVE for race fees and rent, and tops a bot up to a small float only out of the surplus.
+const KEEPER_RESERVE = 0.25 * LAMPORTS;
+const BOT_FLOOR = 0.03 * LAMPORTS;
+const BOT_FLOAT = 0.08 * LAMPORTS;
 async function fundBots(bots: Keypair[]) {
   for (const b of bots) {
     const bal = await baseConn.getBalance(b.publicKey);
-    if (bal < 0.1 * LAMPORTS) {
+    if (bal < BOT_FLOOR) {
+      const spare = (await baseConn.getBalance(keeper.publicKey)) - KEEPER_RESERVE;
+      const lamports = Math.min(BOT_FLOAT - bal, spare);
+      if (lamports < MIN_BET) { log(`  keeper below its reserve: bot ${b.publicKey.toBase58().slice(0, 6)}… not funded`); continue; }
       const tx = new Transaction().add(SystemProgram.transfer({
-        fromPubkey: keeper.publicKey, toPubkey: b.publicKey, lamports: 0.3 * LAMPORTS - bal,
+        fromPubkey: keeper.publicKey, toPubkey: b.publicKey, lamports,
       }));
       await sendAndConfirmTransaction(baseConn, tx, [keeper]);
       log(`  funded bot ${b.publicKey.toBase58().slice(0, 6)}…`);
@@ -158,7 +166,8 @@ async function botBets(t: TrackInfo, bots: Keypair[], raceId: number, closeTs: n
   for (const b of bots) {
     if (now() >= closeTs - 3) break;
     const horse = Math.floor(Math.random() * t.runners.length);
-    const amount = new BN((1 + Math.floor(Math.random() * 5)) * MIN_BET);
+    if ((await baseConn.getBalance(b.publicKey)) < 2 * MIN_BET) continue; // the bet plus ticket rent and fees
+    const amount = new BN(MIN_BET); // smallest bet, so the bots' float lasts
     const p = makeProgram(baseConn, walletFrom(b));
     try {
       await p.methods.placeBet(horse, amount).accountsPartial({
